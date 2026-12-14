@@ -1,0 +1,347 @@
+// macshare-stub.js — ArkWeb 平台适配层（替代 Electron preload-app.js 的 contextBridge）。
+// 桌面渲染层(ui-kit.js/app.js)在 ArkWeb 无原生主进程时运行：window.macshare 全部方法给桩。
+// 仅原生功能(KVM/收屏/ADB/截屏等)为空操作；界面 1:1 渲染不受影响。
+(function () {
+  "use strict";
+  var STATE = {"rev":12,"kvm":{"jumps":{},"mouse":false,"keyboard":false,"driveOther":true,"beDriven":true,"resistancePx":120,"crossingModifier":"","stayFullscreen":false,"portalsOn":false,"portalsByPeer":{},"pcSide":null,"along":null,"speed":1,"reverseScroll":false,"linked":true,"linkedBy":{},"gestures":true,"shakeHome":false,"syncPads":false,"ble":true,"hotkeySwitch":false},"keys":{"swapCtrlCmd":true,"hotkey":"AltRight","lockKeys":"Scrolllock","emergencyKeys":"Control+Alt+Command+Escape","modMap":{"on":false,"keys":{}}},"app":{"hud":true,"keepAwake":true,"keepAwakeAlways":false,"inputProtocol":"udp","keepPinging":false,"proximityLock":false,"localApi":false,"lockTogether":false},"updates":{},"clipboard":{"enabled":true,"send":true,"receive":true,"images":false,"mode":"instant","skipConcealed":true,"maxKB":256,"historySize":20,"queue":true,"queueLatest":false,"history":[]},"monitor":{"volume":1,"mute":false,"pacing":"fast","framegen":false},"remote":{"allow":false,"pad":false,"padKind":"xbox"},"web":{"cfg":{"on":false,"port":47870,"screen":true,"control":true,"camera":true,"mic":true,"pad":false,"airplay":false,"airplayMusic":true,"airplaySound":true,"airplayFull":false},"devices":[]},"rezume":{"on":false,"send":true,"receive":true,"web":true,"docs":true,"apps":true,"mirror":true,"push":true,"notify":false,"taskbar":true,"tray":true,"tab":true,"video":true,"windows":false,"newWindows":true,"newFiles":true,"live":false,"windowApps":{},"fileApps":{},"with":null},"camera":{"on":false},"audio":{"receive":false,"volume":1,"send":false,"muteLocal":false,"routes":{},"sync":false,"ownMode":"system","ownOuts":[],"phoneMedia":false,"phoneBt":false,"micSend":false,"micReceive":false,"micDevice":"","micOut":"","phoneBtDevice":""},"terminal":{"enabled":false,"allowMac":false,"installedKey":"","installedKeys":{},"server":{}},"files":{"dropToMac":false,"shelf":false,"clipReceived":false,"outboxHours":24,"shareOn":false,"shareFolder":"","mountMac":false,"mountFrom":"all","acceptFromMac":false,"edgeDrag":false,"shortcuts":false,"copyKeys":"Control+Alt+C","pasteKeys":"Control+Alt+V","plain":false,"receivedFolder":"","smb":{},"incoming":[],"drag":{},"clip":{}},"notifs":{"send":false,"receive":true,"hideText":false,"batteryAlerts":false,"muted":[],"style":"","look":"card","otpCopy":false,"takeAll":false,"quiet":{"on":false,"from":"22:00","to":"07:00"},"phoneApps":{},"fromApps":{},"history":[],"apps":[]},"pcScreen":{"monitor":"","mbps":30,"maxHeight":1080,"fps":0,"extendSize":"mac","sound":false,"input":true,"codec":"h264","capture":"chromium","remote":true,"virtuals":[],"mode":"off","monitors":[],"extendPx":[1920,1080],"mac":{"accept":false},"vdd":{"checked":true,"installed":true}},"pairSync":{},"drop":{"on":false,"blocked":{}},"fullkvm":{"unlock":false,"unlockAsk":false,"unlockPhones":true,"unlockComputers":false},"unlocker":{"on":false,"keys":{}},"wake":{"peers":{}},"pcApps":{},"phone":{"nearby":[],"assets":0,"settings":{"sound":false,"bitrateMbps":8,"maxSize":0,"wallpaper":true,"input":"adb","inputPicked":false,"mirror":"auto","soundVia":"auto","controls":"top","enterSends":true,"enterAll":false,"uhid":false,"arrowSwipe":false,"hover":true,"direct":false,"lowLatency":false}},"net":{"ble":true,"blePc":false,"bleWifiOff":true,"hotspots":{},"tailscale":true,"bleInput":false,"fallback":false,"relay":{"addr":"","key":""},"radio":"on"},"mount":{"on":false},"drive":{"on":false,"folder":"","devices":"all","folders":[],"declined":[]},"hub":{"calls":false,"messages":false,"media":false,"files":false,"callAudio":true,"btDevices":{},"callPause":false,"shareMount":false,"shareServe":false,"shareFolder":"","tether":false,"phoneNet":false,"connected":false},"macApps":{"on":false},"setup":{"missing":[],"show":false},"ui":{"tab":"overview","overview":{"media":true,"qs":true,"notifs":true,"apps":true,"clipboard":true,"files":true},"chats":false,"language":"en","style":"glass","theme":"system","accent":""},"windows":{},"modules":{"off":[],"was":[]},"deck":null,"deckObs":null,"device":{"id":"local","name":"This PC"},"peer":null,"link":{"state":"idle"},"paired":null,"guests":[],"found":[],"addresses":[],"discovery":{"on":true},"stream":{},"input":"home","kvmState":{"helper":""},"vcam":{},"apps":{"list":[]},"about":{"app":{"name":"TwinDesk","version":"2.5.0"},"pc":{}},"mesh":{},"peers":[]};
+  var clone = function () { return JSON.parse(JSON.stringify(STATE)); };
+  var listeners = { state: [], go: [], hub: [], update: [], cam: [] };
+  // 主控链路桥接：把渲染层的 api.* 调用路由到 ArkTS（window.TDHmos.td*，javaScriptProxy 注入）。
+  // TDHmos 不存在（如纯浏览器调试）时静默降级为空操作，界面行为与桩版一致。
+  var callNative = function (name, args) {
+    try {
+      if (window.TDHmos && typeof window.TDHmos[name] === 'function') {
+        window.TDHmos[name].apply(window.TDHmos, args || []);
+      }
+    } catch (e) {}
+    return Promise.resolve(null);
+  };
+  var api = {
+    getState: function () { return Promise.resolve(clone()); },
+    setLanguage: function (v) {
+      // ArkWeb 适配：模仿桌面版"保存设置后重启"的语言切换机制。
+      // 写入 localStorage → 刷新页面 → pick.js / i18n.js 读到新语言 → 注入对应语言包重建 UI。
+      try { if (v) localStorage.setItem('td.language', v); else localStorage.removeItem('td.language'); } catch (_) {}
+      setTimeout(function () { try { location.reload(); } catch (_) {} }, 60);
+      return Promise.resolve(null);
+    },
+    setLook: function () { return Promise.resolve(null); },
+    onState: function (fn) { listeners.state.push(fn); },
+    onShowUpdate: function (fn) { listeners.update.push(fn); },
+    onGo: function (fn) { listeners.go.push(fn); },
+    hub: function () { return Promise.resolve(null); },
+    onHub: function (fn) { listeners.hub.push(fn); },
+    onCamPreview: function (fn) { listeners.cam.push(fn); },
+    pair: function () { return callNative('tdPair', arguments); },
+    connectAddress: function () { return callNative('tdConnectAddress', arguments); },
+    refreshFound: function () { return callNative('tdRefreshFound', arguments); },
+    copyText: function () { return callNative('tdCopyText', arguments); },
+    copyLiteral: function () { return Promise.resolve(null); },
+    deviceDo: function () { return Promise.resolve(null); },
+    iosSign: function () { return Promise.resolve(null); },
+    setOverview: function () { return Promise.resolve(null); },
+    setChats: function () { return Promise.resolve(null); },
+    qrPair: function () { return Promise.resolve(null); },
+    notifReply: function () { return Promise.resolve(null); },
+    adbQr: function () { return Promise.resolve(null); },
+    importCancel: function () { return Promise.resolve(null); },
+    skipSetup: function () { return Promise.resolve(null); },
+    confirmCode: function () { return callNative('tdConfirmCode', arguments); },
+    cancelPair: function () { return callNative('tdCancelPair', arguments); },
+    forget: function () { return callNative('tdForget', arguments); },
+    disconnect: function () { return callNative('tdDisconnect', arguments); },
+    connectAgain: function () { return callNative('tdConnectAgain', arguments); },
+    setRoute: function () { return callNative('tdSetRoute', arguments); },
+    connectGuest: function () { return Promise.resolve(null); },
+    respondPair: function () { return Promise.resolve(null); },
+    forgetGuest: function () { return Promise.resolve(null); },
+    wakePeer: function () { return Promise.resolve(null); },
+    setWake: function () { return Promise.resolve(null); },
+    checkWake: function () { return Promise.resolve(null); },
+    // 收屏观看已接线（任务 #14）：openMonitor = 打开收屏（screen.open(false)）；
+    // remoteScreen = screen.control({share, mode})，发 screen.ctl。对象字面量统一序列化 JSON 串传 ArkTS。
+    openMonitor: function () { return callNative('tdOpenMonitor', []); },
+    remoteScreen: function (arg) { return callNative('tdRemoteScreen', [JSON.stringify(arg || {})]); },
+    setKvm: function () { return Promise.resolve(null); },
+    setPortals: function () { return Promise.resolve(null); },
+    setLayout: function () { return Promise.resolve(null); },
+    moveKvm: function () { return Promise.resolve(null); },
+    identifyDisplays: function () { return Promise.resolve(null); },
+    setKeys: function () { return Promise.resolve(null); },
+    setApp: function () { return Promise.resolve(null); },
+    setProximityLock: function () { return Promise.resolve(null); },
+    setUpdates: function () { return Promise.resolve(null); },
+    skipUpdate: function () { return Promise.resolve(null); },
+    unskipUpdate: function () { return Promise.resolve(null); },
+    checkUpdates: function () { return Promise.resolve(null); },
+    openUpdate: function () { return Promise.resolve(null); },
+    openLink: function () { return Promise.resolve(null); },
+    // setMonitor = 收屏页的声音/播放设置（volume/mute/pacing/framegen），序列化 JSON 串传 ArkTS。
+    setMonitor: function (partial) { return callNative('tdSetMonitor', [JSON.stringify(partial || {})]); },
+    // 剪贴板同步已接线：setClipboard 的参数是部分设置对象，序列化成 JSON 串传给 ArkTS
+    //（对象字面量经 javaScriptProxy 传参类型不可控，统一走 JSON 字符串）。
+    setClipboard: function (partial) { return callNative('tdSetClipboard', [JSON.stringify(partial || {})]); },
+    copyHistory: function () { return callNative('tdCopyHistory', arguments); },
+    openClip: function () { return Promise.resolve(null); },
+    clearHistory: function () { return callNative('tdClearHistory', arguments); },
+    history: function () { return Promise.resolve([]); },
+    setTab: function () { return Promise.resolve(null); },
+    // 多设备开关（#25 M1）：桌面版 multi.js set() = store.write(multi.json) + app.relaunch() + app.quit()（真 Electron 重启，
+    // main.js:104 启动时据此切渲染入口）。移植版无 Electron 主进程：桥到 ArkTS tdSetMulti —— 持久化 multi 标志
+    //（preferences 'td_multi'）+ 切 Web 入口（windows/app.html ↔ mesh/app.html，ForEach 换键重建 = 等效 app.relaunch）。
+    setMulti: function (on) { return callNative('tdSetMulti', [on === true]); },
+    // #25 M2（mesh 多设备）：磁贴「使用此设备」/ meshRest 回调 selectPeer → tdSetActivePeer
+    //（原版 ipc setActivePeer → hub.select，要求目标已连接）；磁贴 ×/右键 Forget → tdForgetPeer
+    //（原版 ipc forgetPeer → hub.forgetPeer：删链路 + 删配对记录）。
+    setActivePeer: function (id) { return callNative('tdSetActivePeer', [String(id || '')]); },
+    selectPeer: function (id) { return callNative('tdSetActivePeer', [String(id || '')]); },
+    forgetPeer: function (id) { return callNative('tdForgetPeer', [String(id || '')]); },
+    setModules: function () { return Promise.resolve(null); },
+    drop: function () { return Promise.resolve(null); },
+    unlocker: function () { return Promise.resolve(null); },
+    soundRoute: function () { return Promise.resolve(null); },
+    deckSave: function () { return Promise.resolve(null); },
+    relaunch: function () { return Promise.resolve(null); },
+    setEncoder: function () { return Promise.resolve(null); },
+    setAudio: function () { return Promise.resolve(null); },
+    camera: function () { return Promise.resolve(null); },
+    setPads: function () { return Promise.resolve(null); },
+    phoneMedia: function () { return Promise.resolve(null); },
+    phoneBtPick: function () { return Promise.resolve(null); },
+    setTerminal: function () { return Promise.resolve(null); },
+    setRemote: function () { return Promise.resolve(null); },
+    setReZume: function () { return Promise.resolve(null); },
+    rezumeDo: function () { return Promise.resolve(null); },
+    openTerminal: function () { return Promise.resolve(null); },
+    setupSshd: function () { return Promise.resolve(null); },
+    setFiles: function () { return Promise.resolve(null); },
+    setDrive: function () { return Promise.resolve(null); },
+    pickDriveFolder: function () { return Promise.resolve(null); },
+    resetDriveFolder: function () { return Promise.resolve(null); },
+    openDriveFolder: function () { return Promise.resolve(null); },
+    folderShare: function () { return Promise.resolve(null); },
+    folderDevices: function () { return Promise.resolve(null); },
+    cancelDrop: function () { return Promise.resolve(null); },
+    pauseSend: function () { return Promise.resolve(null); },
+    resumeSend: function () { return Promise.resolve(null); },
+    forgetSend: function () { return Promise.resolve(null); },
+    clearFiles: function () { return Promise.resolve(null); },
+    showFileShelf: function () { return Promise.resolve(null); },
+    revealDrop: function () { return Promise.resolve(null); },
+    setShareOn: function () { return Promise.resolve(null); },
+    chooseReceivedFolder: function () { return Promise.resolve(null); },
+    resetReceivedFolder: function () { return Promise.resolve(null); },
+    openReceivedFolder: function () { return Promise.resolve(null); },
+    chooseShareFolder: function () { return Promise.resolve(null); },
+    removeShare: function () { return Promise.resolve(null); },
+    openMacDrive: function () { return Promise.resolve(null); },
+    listApps: function () { return Promise.resolve(null); },
+    launchApp: function () { return Promise.resolve(null); },
+    pinApp: function () { return Promise.resolve(null); },
+    setPcScreen: function () { return Promise.resolve(null); },
+    setPcScreenMode: function () { return Promise.resolve(null); },
+    connectPhone: function () { return Promise.resolve(null); },
+    disconnectPhone: function () { return Promise.resolve(null); },
+    setPhone: function () { return Promise.resolve(null); },
+    setMount: function () { return Promise.resolve(null); },
+    phoneMount: function () { return Promise.resolve(null); },
+    phoneUnmount: function () { return Promise.resolve(null); },
+    phonePair: function () { return Promise.resolve(null); },
+    // 手机镜像触发（#22）：渲染层 api.phoneScreen(open) → ArkTS 发 phone.mirror {open}（手机→GT37），
+    // 请 GT37 开/关镜像窗口。open 归一化为布尔再传，TDHmos 缺失时 callNative 静默降级。
+    phoneScreen: function (open) { return callNative('tdPhoneScreen', [open === true]); },
+    phoneCamera: function () { return Promise.resolve(null); },
+    takePhoto: function () { return Promise.resolve(null); },
+    scanDocument: function () { return Promise.resolve(null); },
+    phoneListCameras: function () { return Promise.resolve(null); },
+    phoneOpenApp: function () { return Promise.resolve(null); },
+    phoneCloseView: function () { return Promise.resolve(null); },
+    phoneRetry: function () { return Promise.resolve(null); },
+    phoneScreenAct: function () { return Promise.resolve(null); },
+    phoneAppMenu: function () { return Promise.resolve(null); },
+    phoneInstallFull: function () { return Promise.resolve(null); },
+    phoneInstallApps: function () { return Promise.resolve(null); },
+    phoneAssets: function () { return Promise.resolve({ wallpaper: "", apps: [] }); },
+    setPcApps: function () { return Promise.resolve(null); },
+    setMacApps: function () { return Promise.resolve(null); },
+    installVdd: function () { return Promise.resolve(null); },
+    removeVdd: function () { return Promise.resolve(null); },
+    checkFirewall: function () { return Promise.resolve(null); },
+    fixFirewall: function () { return Promise.resolve(null); },
+    setStartup: function () { return Promise.resolve(null); },
+    setNet: function () { return Promise.resolve(null); },
+    netCancel: function () { return Promise.resolve(null); },
+    netLocation: function () { return Promise.resolve(null); },
+    openBluetoothSettings: function () { return Promise.resolve(null); },
+    netWifi: function () { return Promise.resolve(null); },
+    netJoinHotspot: function () { return Promise.resolve(null); },
+    sendFiles: function () { return Promise.resolve(null); },
+    // #42 手机→电脑发送文件（#42 接线）：桥到 ArkTS tdPickSendFiles —— 原生 DocumentViewPicker
+    // 选文件（URI）→ Index.pickSendFiles → core.filesSend（file.offer→accept→chunk→end→done，主链路）。
+    // 原版 Electron 路径（mesh/ipc.js:268 dialog.showOpenDialog → sendFiles 按 win32 绝对路径过滤
+    // → fileDrop）在 ArkWeb 不适用：picker 返回的是文档 URI 而非绝对路径，会被 path.win32.isAbsolute
+    // 过滤干净，故直接绕开 ipc.js 的路径处理，发送逻辑全部在原生 Files.ets。
+    chooseSendFiles: function () { return callNative('tdPickSendFiles', []); },
+    pathsOf: function () { return []; },
+    setNotifs: function () { return Promise.resolve(null); },
+    muteNotifApp: function () { return Promise.resolve(null); },
+    clearNotifHistory: function () { return Promise.resolve(null); },
+    openNotifiedApp: function () { return Promise.resolve(null); },
+    webSet: function () { return Promise.resolve(null); },
+    webNewCode: function () { return Promise.resolve(null); },
+    webAllow: function () { return Promise.resolve(null); },
+    webChooseFolder: function () { return Promise.resolve(null); },
+    webForget: function () { return Promise.resolve(null); },
+    webDisconnect: function () { return Promise.resolve(null); },
+    webRename: function () { return Promise.resolve(null); },
+    webSendText: function () { return Promise.resolve(null); },
+    webSendFiles: function () { return Promise.resolve(null); },
+    webChooseFiles: function () { return Promise.resolve(null); },
+    webDeleteItem: function () { return Promise.resolve(null); },
+    webClearChat: function () { return Promise.resolve(null); },
+    webStopScreen: function () { return Promise.resolve(null); },
+    webStopCam: function () { return Promise.resolve(null); },
+    webShowScr: function () { return Promise.resolve(null); },
+    webAudio: function () { return Promise.resolve(null); },
+    webRemotePad: function () { return Promise.resolve(null); },
+    webOpenItem: function () { return Promise.resolve(null); },
+    webSaveItem: function () { return Promise.resolve(null); },
+    webCopy: function () { return Promise.resolve(null); },
+    webShareSet: function () { return Promise.resolve(null); },
+    webShareFolder: function () { return Promise.resolve(null); },
+    webAirplaySet: function () { return Promise.resolve(null); },
+    webAirplayStop: function () { return Promise.resolve(null); },
+    webAirplayOpt: function () { return Promise.resolve(null); },
+    webAirplayCtl: function () { return Promise.resolve(null); },
+    padState: function () { /* no-op: controller sharing */ },
+    // #25 M2.5（mesh 设置页，用户报「自动连接所有设备无法打开」）：mesh 设置节三开关
+    // autoJoin/shareLogs/collectLogs（mesh/ui-multi.js:80-84）与 KVM 图跳过开关（:33）。
+    // 原版 ipc setMesh → change('mesh', …) = 设置持久化 + push（开关据 s.mesh 回显）；
+    // setMapSkip → layoutSync.setSkip（消费方 M3 KVM，此处先持久化 + 回显）。对象统一走 JSON 字符串。
+    setMesh: function (partial) { return callNative('tdSetMesh', [JSON.stringify(partial || {})]); },
+    setMapSkip: function (on) { return callNative('tdSetMapSkip', [on === true]); },
+  };
+  // mesh 多设备模式 API 面兜底（#25 M1）：mesh 渲染层（mesh/app.js、mesh/ui-multi.js 等）用到的 API 面
+  // 比一对一版宽（selectPeer/setActivePeer/moveOnMap/resetMap/setMapSkip/setMapWhole/setMesh/forgetPeer/
+  // iosScreen/netWifi…）。Proxy 兜底：未知方法返回 resolve(null) 的空操作，并各记一次日志
+  //（hilog tag=twindesk，前缀 DIAG: MESH-UNSTUBBED:）—— M1 日志即 M2（ArkTS 多链路）的真实 API 面清单。
+  var seenUnknown = {};
+  window.macshare = new Proxy(api, {
+    get: function (target, prop) {
+      if (typeof prop === 'symbol') { return target[prop]; }
+      if (prop === 'then') { return undefined; } // 防 Promise.resolve(proxy) 把它当 thenable 而挂起
+      var v = target[prop];
+      if (v !== undefined) { return v; }
+      var key = String(prop);
+      if (!seenUnknown[key]) {
+        seenUnknown[key] = 1;
+        try {
+          if (window.TDHmos && typeof window.TDHmos.tdhmosDiag === 'function') {
+            window.TDHmos.tdhmosDiag('MESH-UNSTUBBED: ' + key);
+          }
+        } catch (e) {}
+      }
+      return function () { return Promise.resolve(null); };
+    },
+  });
+  // 供 ArkWeb 侧通过 runJavaScript 推送 state（主控链路已接线：TwinDeskCore.buildState → 此处）。
+  // 合并语义：ArkTS 只推主控链路子集（link/pairing/paired/found/discovery/device/addresses/peer），
+  // 静态 STATE 里的设置字段（kvm/clipboard/app 等）原样保留；监听者收到合并结果的深拷贝。
+  window.__tdPushState = function (s) {
+    if (s && typeof s === 'object') { STATE = Object.assign({}, STATE, s); }
+    var cur = clone();
+    for (var i = 0; i < listeners.state.length; i++) { try { listeners.state[i](cur); } catch (e) {} }
+  };
+  // 收屏信令推送缝（任务 #14）：ArkTS（ScreenSync.ets）经 runJavaScript 把 screen.*/rtc2.* 信令
+  // 与 stream.info/screen.state 推给 screen-viewer.js 的 window.__tdScreen.onRtc。
+  // screen-viewer.js 未加载时静默丢弃（纯浏览器调试等场景），不抛错。
+  window.__tdPushScreen = function (msgJson) {
+    try {
+      if (window.__tdScreen && typeof window.__tdScreen.onRtc === 'function') {
+        window.__tdScreen.onRtc(JSON.parse(msgJson));
+      }
+    } catch (e) {}
+  };
+})();
+
+// ── 镜像探针 P3（#21）：ArkWeb 渲染层平台能力检测（只读，不改任何既有行为）──
+// 探测 getDisplayMedia（抓屏源）与 VideoEncoder avc1（H.264 编码）是否可用。
+// 结果经 tdScreenLog 桥进 hilog（过滤 cn.shaliuxin.twindesk/twindesk 可见）。
+(function () {
+  function log(msg) {
+    try {
+      if (window.TDHmos && typeof window.TDHmos.tdScreenLog === 'function') {
+        window.TDHmos.tdScreenLog('[probe] P3 ' + msg);
+      }
+    } catch (e) {}
+  }
+  function run() {
+    var md = navigator.mediaDevices;
+    log('getDisplayMedia: ' + ((md && typeof md.getDisplayMedia === 'function') ? 'available' : 'MISSING'));
+    if (typeof window.VideoEncoder === 'undefined') {
+      log('VideoEncoder: MISSING');
+      return;
+    }
+    var cfgs = ['avc1.42E01E', 'avc1.4D001E', 'avc1.64001E'];
+    var i = 0;
+    (function next() {
+      if (i >= cfgs.length) { return; }
+      var cfg = cfgs[i++];
+      try {
+        window.VideoEncoder.isConfigSupported({ codec: cfg, width: 720, height: 1280, bitrate: 2000000, framerate: 30 })
+          .then(function (s) { log('VideoEncoder ' + cfg + ': supported=' + (s && s.supported)); next(); })
+          .catch(function (e) { log('VideoEncoder ' + cfg + ': error=' + (e && e.message)); next(); });
+      } catch (e) { log('VideoEncoder ' + cfg + ': throw=' + e); next(); }
+    })();
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', run);
+  } else { run(); }
+})();
+
+// ── 手机镜像触发入口（#22）──
+// 移植版手机 App 没有原版安卓 App 的原生 Screen 页（PhoneInfo.kt:439 showOnComputer 的宿主），
+// 桌面版前端的 Mirroring 标签页又被 s.phone.connected 隐藏（那是「电脑看见手机」的视角，手机侧恒假），
+// 故在此加自有浮动按钮：点击发 phone.mirror {open:!want}（手机→GT37，phoneview.js:69-72 绕过 adb 门控）。
+// 开/关语义与 ArkTS 推送的 phoneMirror.want 同步（TwinDeskCore.buildState → __tdPushState → onState）。
+(function () {
+  var wantOn = false;
+  var btn = null;
+  function log(msg) {
+    try {
+      if (window.TDHmos && typeof window.TDHmos.tdScreenLog === 'function') {
+        window.TDHmos.tdScreenLog('[fab] ' + msg);
+      }
+    } catch (e) {}
+  }
+  function render() {
+    if (!btn) { return; }
+    btn.textContent = wantOn ? '停止手机镜像' : '手机镜像到电脑';
+    btn.style.background = wantOn ? '#b3261e' : '#1f6feb';
+  }
+  function boot() {
+    btn = document.createElement('button');
+    btn.id = 'td-phone-fab';
+    btn.style.cssText = 'position:fixed;right:20px;bottom:120px;z-index:99999;border:0;border-radius:24px;' +
+      'padding:12px 18px;font-size:14px;color:#fff;box-shadow:0 4px 12px rgba(0,0,0,.4);cursor:pointer;';
+    btn.addEventListener('click', function () {
+      var api = window.macshare;
+      if (!api || typeof api.phoneScreen !== 'function') { log('api.phoneScreen missing'); return; }
+      var open = !wantOn;
+      log('click: send phone.mirror open=' + open);
+      try { api.phoneScreen(open); } catch (e) { log('phoneScreen err=' + e); }
+    });
+    document.body.appendChild(btn);
+    render();
+    try {
+      window.macshare.onState(function (s) {
+        var pm = s && s.phoneMirror;
+        var w = !!(pm && pm.want);
+        if (w !== wantOn) { wantOn = w; render(); log('state: want=' + w); }
+      });
+    } catch (e) { log('onState err=' + e); }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else { boot(); }
+})();

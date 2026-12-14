@@ -1,0 +1,152 @@
+<!doctype html>
+<!-- TwinDesk — Copyright (C) 2026 inukaasith. GPL-3.0, see LICENSE. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- ArkWeb 平台适配：放宽 CSP，确保 rawfile 同源脚本/样式/图片不被拦截（对界面视觉零影响） -->
+  <meta http-equiv="Content-Security-Policy" content="default-src * 'unsafe-inline' 'unsafe-eval' data: blob:; script-src * 'unsafe-inline' 'unsafe-eval'; style-src * 'unsafe-inline'; img-src * data: blob:; connect-src *; media-src *; font-src *; worker-src *;">
+  <title>TwinDesk</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="app-pages.css">
+  <link rel="stylesheet" href="../shared/phonehub.css">
+  <link rel="stylesheet" href="../shared/kvm-map-ui.css">
+  <link rel="stylesheet" href="../shared/updater.css">
+  <link rel="stylesheet" href="../shared/ui-device.css">
+  <link rel="stylesheet" href="../shared/ui-look.css">
+  <link rel="stylesheet" href="../shared/ui-new.css">
+  <link rel="stylesheet" href="../shared/ui-shelf.css">
+  <link rel="stylesheet" href="../shared/ui-arrange.css">
+  <link rel="stylesheet" href="../shared/ui-web.css">
+  <link rel="stylesheet" href="../shared/ui-drop.css">
+  <link rel="stylesheet" href="../shared/ui-cursor-portals.css">
+  <link rel="stylesheet" href="../shared/ui-glass.css">
+  <link rel="stylesheet" href="../shared/ui-tour.css">
+  <link rel="stylesheet" href="../shared/ui-sound-mix.css">
+  <script src="../shared/look-early.js"></script>
+  <!-- ArkWeb 平台适配：在 ui-kit.js 读取 window.macshare 之前注入原生桥桩 -->
+  <script src="macshare-stub.js"></script>
+</head>
+<body>
+  <nav id="sidebar" aria-label="Sections" data-i18n-label="Sections">
+    <div class="identity">
+      <div class="app-mark" aria-hidden="true"></div>
+      <div class="who">
+        <div class="app-name">TwinDesk</div>
+        <div class="peer"><span id="peer-dot" class="dot"></span><span id="peer-text" data-i18n>Not paired</span></div>
+      </div>
+    </div>
+    <div id="phones"></div>
+    <div id="pcs"></div>
+    <div id="webdevs"></div>
+    <ul id="nav" role="tablist"></ul>
+  </nav>
+
+  <main id="content">
+    <section id="banner" class="banner" hidden>
+      <div class="banner-text">
+        <div><strong id="pair-title" data-i18n>Pairing</strong></div>
+        <div id="pair-code-wrap"><span class="code-label" data-i18n>Code</span> <span id="pair-code" class="code"></span></div>
+        <div id="pair-hint" class="hint"></div>
+      </div>
+      <div class="banner-actions">
+        <button id="pair-match" class="btn primary" data-i18n>Codes match</button>
+        <button id="pair-cancel" class="btn" data-i18n>Cancel</button>
+      </div>
+    </section>
+    <div id="pages"></div>
+  </main>
+
+  <script src="../shared/lang/en.js"></script>
+  <script src="../shared/lang/pick.js"></script>
+  <script src="../shared/i18n.js"></script>
+  <script src="i18n.js"></script>
+  <script src="../shared/protocol.js"></script>
+  <!-- ArkWeb 收屏观看层（任务 #14）：RTCPeerConnection 接收播放，信令经 window.__tdScreen 由 ArkTS 推入。
+       须在 protocol.js（window.MacShareProtocol）之后、ui-kit.js 之前加载。 -->
+  <script src="screen-viewer.js"></script>
+  <script src="ui-kit.js"></script>
+  <script src="../shared/ui-kinds.js"></script>
+  <script src="../shared/modules.js"></script>
+  <script src="../shared/ui-look.js"></script>
+  <script src="../shared/otp.js"></script>
+  <script src="../shared/qr.js"></script>
+  <script src="../shared/ui-nowplaying.js"></script>
+  <script src="../shared/ui-connection-doctor.js"></script>
+  <script src="../shared/ui-meshmgr.js"></script>
+  <script src="ui-overview.js"></script>
+  <script src="../shared/modload.js" data-src="ui-share.js"></script>
+  <script src="../shared/modload.js" data-src="ui-receive.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/kvm-geom.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/kvm-map-ui.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/cursor-portals.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-cursor-portals.js"></script>
+  <script src="../shared/modload.js" data-src="ui-cursor.js"></script>
+  <script src="../shared/ui-modmap.js"></script>
+  <script src="../shared/modload.js" data-src="ui-keyboard.js"></script>
+  <script src="../shared/ui-share-lists.js"></script>
+  <script src="../shared/ui-new.js"></script>
+  <script src="../shared/ui-shelf.js"></script>
+  <script src="../shared/ui-feed.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/timeline.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-timeline.js"></script>
+  <script src="../shared/modload.js" data-src="ui-clipboard.js"></script>
+  <script src="../shared/modload.js" data-src="ui-notifs.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-drive.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-outbox.js"></script>
+  <script src="../shared/modload.js" data-src="ui-files.js"></script>
+  <script src="../shared/modload.js" data-src="ui-mount.js"></script>
+  <script src="../shared/modload.js" data-src="ui-terminal.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-mic.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-sound-mix.js"></script>
+  <script src="../shared/modload.js" data-src="ui-audio.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-pads.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-camera.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-remote.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/deck-model.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/deck-catalog.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/deck-icons.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-deck.js"></script>
+  <script src="../shared/ui-rezume.js"></script>
+  <script src="../shared/modload.js" data-src="ui-apps.js"></script>
+  <script src="../shared/ui-adbqr.js"></script>
+  <script src="../shared/ui-adb.js"></script>
+  <script src="../shared/ui-qrpair.js"></script>
+  <script src="../shared/ui-device-parts.js"></script>
+  <script src="../shared/ui-device-pc.js"></script>
+  <script src="../shared/ui-device-android.js"></script>
+  <script src="../shared/ui-device-tv.js"></script>
+  <script src="../shared/ui-device-ios.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-mirror.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-ios-screen.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-ios-sign.js"></script>
+  <script src="../shared/ui-engines.js"></script>
+  <script src="../shared/ui-modules.js"></script>
+  <script src="../shared/ui-history.js"></script>
+  <script src="../shared/clipact.js"></script>
+  <script src="../shared/ui-notifrules.js"></script>
+  <script src="../shared/ui-arrange.js"></script>
+  <script src="../shared/search-index.js"></script>
+  <script src="../shared/ui-search.js"></script>
+  <script src="../shared/ui-relay.js"></script>
+  <script src="../shared/ui-portable.js"></script>
+  <script src="ui-general.js"></script>
+  <script src="../shared/ui-editions.js"></script>
+  <script src="ui-about.js"></script>
+  <script src="ui-setup.js"></script>
+  <script src="../shared/feature-art.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/mesh-intro.js"></script>
+  <script src="../shared/modload.js" data-src="ui-multi.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-fullkvm.js"></script>
+  <script src="../shared/ui-hub.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-calls.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-messages.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-media.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-pfiles.js"></script>
+  <script src="../shared/pairpop.js"></script>
+  <script src="../shared/ui-updater-modal.js"></script>
+  <script src="../shared/ui-web.js"></script>
+  <script src="../shared/modload.js" data-src="../shared/ui-drop.js"></script>
+  <script src="../shared/ui-tour.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "name": "libtdinput.so",
+  "version": "3.3.3",
+  "description": "TwinDesk 远控输入注入 NAPI 模块（phone.in → OH_Input 鼠标事件注入，2in1）",
+  "main": "Index.d.ts",
+  "types": "Index.d.ts"
+}

@@ -1,0 +1,73 @@
+// TwinDesk 鸿蒙版 —— 应用层构建配置。
+//
+// 签名策略（见 scripts/ohos/build-hap.sh）：
+//   本工程走「hvigor 打出未签 hap → hap-sign-tool 命令行签名」的路线，
+//   因此这里不内嵌 DevEco GUI 自动签名的加密口令（那种格式无法离线生成）。
+//
+//   - 本地 localSign（调试自签，issuer=pki_internal）：
+//       scripts/signing/{ks.p12, app_chain.cer, profile.p7b}，口令 12345678
+//       —— 可编译、可装模拟器；但装华为商用真机会报 9568257（自签不受信）。
+//   - app_gallery（DevEco「自动签名」按包名 cn.shaliuxin.twindesk 生成，
+//       落在 ~/.ohos/config/default_twindesk-hmos_<hash>.*）：
+//       —— 唯一能装 HPR-W72 商用机的 Profile（与其余 20 个 craft 项目同一机制）。
+//       【清单 §17.5 约定】本文件在公开仓库里是「占位符版」：真实证书路径/加密
+//       口令存于 signing/build-profile.local.json5（已 gitignore）。build-hap.sh
+//       打包前自动用本地备份覆盖本文件、打包后恢复占位符，勿把真实材料提交上公网。
+//       生成后把对应 signingConfig 填到下面即可，或直接沿用 build-hap.sh 的
+//       命令行签名（把 sign-app 的 profile 换成 app_gallery 的 .p7b）。
+{
+  app: {
+    signingConfigs: [
+      {
+        "name": "default",
+        "type": "HarmonyOS",
+        "material": {
+          "certpath": "<DevEco-auto-sign .cer path: C:/Users/<user>/.ohos/config/default_twindesk-hmos_<hash>.cer>",
+          "keyAlias": "debugKey",
+          "keyPassword": "<hex-keyPassword from DevEco auto-sign>",
+          "profile": "<DevEco-auto-sign .p7b path>",
+          "signAlg": "SHA256withECDSA",
+          "storeFile": "<DevEco-auto-sign .p12 path>",
+          "storePassword": "<hex-storePassword from DevEco auto-sign>"
+        }
+      }
+    ],
+    products: [
+      {
+        name: 'default',
+        signingConfig: 'default',
+        compatibleSdkVersion: '5.0.0(12)',
+        runtimeOS: 'HarmonyOS',
+        buildOption: {
+          strictMode: {
+            caseSensitiveCheck: true,
+            useNormalizedOHMUrl: true,
+          },
+        },
+        targetSdkVersion: '26.0.0',
+      }
+    ],
+    buildModeSet: [
+      {
+        name: 'debug'
+      },
+      {
+        name: 'release'
+      }
+    ]
+  },
+  modules: [
+    {
+      name: 'entry',
+      srcPath: './entry',
+      targets: [
+        {
+          name: 'default',
+          applyToProducts: [
+            'default'
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+// TwinDesk — Copyright (C) 2026 inukaasith, Erdoğan Yeşil. GPL-3.0, see LICENSE.
+// Cursor tab: share the pointer across the screen edge. The two direction cards and the live state.
+// Which device each edge leads to is the layout in the Multi-device tab (ui-multi.js, docs/mesh.md).
+// Behaviour: kvm.js and windows-helper.
+'use strict';
+
+UI.tab({
+  id: 'cursor',
+  order: 20,
+  for: ['computer', 'android', 'tv'], // iOS takes no mouse or keyboard from an app (shared/ui-kinds.js)
+  title: 'Mouse',
+  color: 'linear-gradient(#ffb340, #ff9500)',
+  desc: 'Move the pointer off the edge of the screen to go to the other computer.',
+  // One switch: cursor sharing, the same one the hotkey's double-tap and the other
+  // computer flip (kvm.link keeps both in step); on also turns the mouse on. Through Bluetooth
+  // it is Over Bluetooth (kvm.setShared).
+  master: { get: (s) => s.kvm.mouse && s.kvm.linked && !s.kvmState.paused, set: (v) => UI.api.setKvm(v ? { mouse: true, shared: true } : { shared: false }) },
+  badge: (s) => (s.kvm.mouse && s.kvm.linked && !s.kvmState.paused ? 'on' : ''),
+  build(body) {
+    const { el, api } = UI;
+    const portals = typeof CursorPortalsUI !== "undefined" ? CursorPortalsUI.create() : null; // Cursor portals (shared/ui-cursor-portals.js)
+    const t = (...args) => I18n.t(...args);
+    const set = (partial) => api.setKvm(partial);
+
+    const speed = UI.slider({ min: 0.25, max: 3, step: 0.05, format: (v) => v.toFixed(2) + '×' }, (v) => set({ speed: v }));
+    const reverse = UI.switch((v) => set({ reverseScroll: v }), { label: t('Reverse scrolling') });
+    const gestures = UI.switch((v) => set({ gestures: v }), { label: t('Trackpad gestures') });
+    const gestureRow = UI.row(t('Trackpad gestures'), t('Pinch to zoom, swipe between desktops, Task View / Mission Control, back and forward — done the native way on {name}. The same on both'), [gestures]);
+    const syncPads = UI.switch((v) => set({ syncPads: v }), { label: t('Sync touchpads') });
+    const syncRow = UI.row(t('Sync touchpads'), t('On: every computer’s mouse and trackpad move the one pointer, wherever it is. Off: using a computer’s own trackpad takes its pointer back. The same on both'), [syncPads]);
+    const shake = UI.switch((v) => set({ shakeHome: v }), { label: t('Shake to bring the pointer back') });
+    const shakeRow = UI.row(t('Shake to bring the pointer back'), t('While you use another computer, shake this computer’s mouse or trackpad left and right: the pointer comes back here'), [shake]);
+    const ble = UI.switch((v) => set({ ble: v }), { label: t('Over Bluetooth') });
+    const bleRow = UI.row(t('Over Bluetooth'), t('When {name} isn’t on this network and you’re connected through Bluetooth (slower). Off: nothing crosses until you’re on Wi-Fi again. The same on both'), [ble]);
+    // #158: the pointer and keys over Bluetooth while the rest stays on Wi-Fi (shared/bleinput.js), for
+    // crowded Wi-Fi, with every computer that has it on too. Off by default; turning it on asks first.
+    let bleInputOn = false;
+    const bleInput = UI.switch((v) => {
+      if (!v) return api.setNet({ bleInput: false });
+      bleInput.set(bleInputOn);
+      window.MeshIntro.ask({
+        title: t('Mouse and keyboard over Bluetooth?'),
+        lines: [t('The pointer and keys go over Bluetooth; screens, files and the clipboard stay on Wi-Fi. For crowded Wi-Fi, where the pointer stutters or lags in bursts.'),
+          t('Bluetooth then stays on beside the Wi-Fi for the whole session. On many computers the two share one radio and can interfere, slowing the Wi-Fi (on 2.4 GHz especially), and the pointer moves at Bluetooth’s pace.')],
+        hint: t('Turn it on on both computers, with Bluetooth with computers on (General). The session connects again through Bluetooth to start it.'),
+        ok: t('Turn on'),
+      }, () => api.setNet({ bleInput: true }));
+    }, { label: t('Mouse and keyboard over Bluetooth') });
+    const bleInputRow = UI.row(t('Mouse and keyboard over Bluetooth'), '', [bleInput]);
+    bleInputRow.hidden = !(window.MeshIntro && window.MeshIntro.ask);
+    const crossing = UI.crossingOptions(true); // hold a key to cross, the emergency return
+    const resistance = UI.slider({ min: 0, max: 400, step: 10, format: (v) => (v ? v + ' px' : t('None')) }, (v) => set({ resistancePx: v }));
+    // A phone as the peer: how the pointer and keys reach it (settings.phone.input, the phone's own toggle too).
+    const via = UI.segmented([{ value: 'adb', label: 'ADB' }, { value: 'phone', label: t('Accessibility') }], (v) => api.setPhone({ input: v, inputPicked: true }));
+    const viaRow = UI.row(t('Through'), t('ADB: full control. Accessibility: TwinDesk on the phone taps and types itself, over Wi-Fi, Wi-Fi Direct or Bluetooth, no developer options'), [via.el]);
+    const pair = UI.dirCards(
+      { on: { get: (s) => s.kvm.beDriven, set: (v) => set({ beDriven: v }) }, label: t('Use {name}’s mouse and keyboard on {me}'), hint: t('Push the pointer past the edge there'), rows: [
+        UI.row(t('Pointer speed here'), '', [speed]),
+        UI.row(t('Reverse scrolling'), '', [reverse]),
+      ] },
+      { on: { get: (s) => s.kvm.driveOther, set: (v) => set({ driveOther: v }) }, label: t('Use {me}’s mouse and keyboard on {name}'), hint: t('Push the pointer past the edge'), rows: [
+        UI.row(t('Edge resistance'), t('Push a little further to cross'), [resistance]),
+        crossing.modRow,
+        crossing.stayRow,
+        viaRow,
+      ] },
+    );
+
+    const status = UI.inputStatus();
+    const lock = UI.cursorLock();
+
+    // Hotkey (double-tap: cursor sharing on or off), here from the Keyboard page, in every edition.
+    const hotkey = UI.select(Object.entries(UI.HOTKEYS).map(([value, label]) => ({ value, label })), (v) => UI.api.setKeys({ hotkey: v }));
+    const hotkeyCard = UI.card(t('Hotkey'), [UI.row(t('Hotkey'), t('Double-tap to turn cursor sharing on or off'), [hotkey])]);
+    const jump = UI.jumpCard ? UI.jumpCard() : null; // Multi-device: Jump to a device (shared/ui-jump.js)
+    body.append(
+      // Groups, as General's list; one shows only while it has something.
+      UI.groupedSections([
+        { id: 'sharing', title: t('Sharing'), cards: [
+          pair.el,
+          UI.card(t('Right now'), [status], { cls: 'keep-on' }),
+          hotkeyCard,
+        ] },
+        { id: 'screen', title: t('Screen'), cards: [
+          jump && jump.el,
+          UI.note('info', t('Which device each edge of the screen leads to: Multi-device › Layout.')),
+          portals && portals.el,
+        ] },
+        { id: 'feel', title: t('Look and feel'), cards: [
+          lock.el,
+          crossing.card,
+          UI.card(t('Feel'), [gestureRow, syncRow, shakeRow]),
+        ] },
+        { id: 'more', title: t('More'), cards: [
+          UI.card(t('Not on the same network'), [bleRow]),
+          UI.card(t('Crowded Wi-Fi'), [bleInputRow]),
+        ] },
+      ]),
+    );
+
+    function render(s) {
+      hotkey.set((s.keys && s.keys.hotkey) || 'AltRight');
+      if (jump) jump.update(s);
+      if (s.net) {
+        bleInputOn = s.net.bleInput === true;
+        bleInput.set(bleInputOn);
+        bleInputRow.setHint(bleInputOn ? t('On: the pointer and keys go over Bluetooth whenever the session has it, the rest over Wi-Fi. Needs it on both computers')
+          : t('For crowded Wi-Fi where the pointer stutters. Off: everything goes over Wi-Fi'));
+      }
+      pair.update(s);
+      viaRow.hidden = !UI.peer(s).phone;
+      via.set(((s.phone || {}).bridge || {}).input || (((s.phone || {}).settings || {}).input === 'phone' ? 'phone' : 'adb'));
+      status.update(s);
+      lock.update(s);
+      if (portals) portals.update(s);
+      crossing.update(s);
+      speed.set(s.kvm.speed);
+      reverse.set(s.kvm.reverseScroll);
+      gestures.set(s.kvm.gestures !== false);
+      syncPads.set(s.kvm.syncPads === true);
+      shake.set(s.kvm.shakeHome !== false);
+      ble.set(s.kvm.ble !== false);
+      resistance.set(s.kvm.resistancePx);
+    }
+    return render;
+  },
+});

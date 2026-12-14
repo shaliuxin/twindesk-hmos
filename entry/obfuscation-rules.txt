@@ -1,0 +1,4 @@
+# ArkTS 混淆规则。
+# TwinDesk 鸿蒙版通过 ArkWeb 加载 web 前端，并与 web 侧 window.TD 桥 / JSBridge
+# 做动态属性访问，任何名称混淆都可能破坏桥接，因此整体关闭。
+-disable-obfuscation

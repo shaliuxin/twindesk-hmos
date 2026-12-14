@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "TwinDesk 一体化桌面"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "TwinDesk 一体化桌面"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "TwinDesk"
+    },
+    {
+      "name": "reason_internet",
+      "value": "连接 TwinDesk 中继与远端电脑需要网络访问"
+    },
+    {
+      "name": "reason_network_info",
+      "value": "用于判断当前网络类型以选择直连或中继"
+    },
+    {
+      "name": "reason_pasteboard",
+      "value": "剪贴板同步需要读取本机复制的文本，以便与已配对电脑互传"
+    },
+    {
+      "name": "reason_capture_screen",
+      "value": "手机镜像需要录制本机屏幕，以便把画面传给已配对的电脑"
+    }
+  ]
+}

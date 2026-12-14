@@ -1,0 +1,21 @@
+# ---- 构建产物 ----
+entry/build/
+.hvigor/
+.idea/
+oh_modules/
+entry/oh_modules/
+local.properties
+.cxx/
+*.log
+
+# ---- 签名材料（清单 §17.5：私钥/证书/加密口令绝不入公开仓库）----
+signing/build-profile.local.json5
+scripts/signing/
+
+# ---- 根目录调试遗留（截图/布局 dump/捕获日志）----
+/td_*.jpeg
+/td_*.png
+/td_*.json
+/td_*.log
+/shot*.jpeg
+/pc_ui_target.png

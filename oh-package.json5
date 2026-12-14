@@ -1,0 +1,13 @@
+{
+  "modelVersion": "6.1.1",
+  "name": "twindesk_ohos",
+  "version": "3.3.0",
+  "description": "TwinDesk for HarmonyOS —— ArkWeb(WebView) 壳加载原版 web 前端，界面与原版桌面版 1:1 一致",
+  "main": "",
+  "author": "",
+  "license": "GPL-3.0",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.19"
+  }
+}

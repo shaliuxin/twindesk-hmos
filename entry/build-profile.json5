@@ -1,0 +1,32 @@
+{
+  "apiType": "stageMode",
+  // TwinDesk 鸿蒙版主体是纯 ArkTS + ArkWeb 壳；#30 起新增 native 层：td_mirror.cpp
+  // （OH_AVScreenCapture ENCODED_STREAM 截屏 → scrcpy 包 → base64 队列，见 cpp/td_mirror.cpp 头注释）。
+  // 前端 web 资源仍以 rawfile 形式打进 HAP，随包分发。
+  "buildOption": {
+    "externalNativeOptions": {
+      "path": "./src/main/cpp/CMakeLists.txt",
+      "arguments": "",
+      "cppFlags": "",
+      "abiFilters": ["arm64-v8a"]
+    }
+  },
+  "buildOptionSet": [
+    {
+      "name": "release",
+      "arkOptions": {
+        "obfuscation": {
+          "ruleOptions": {
+            "enable": true,
+            "files": ["./obfuscation-rules.txt"]
+          }
+        }
+      }
+    }
+  ],
+  "targets": [
+    {
+      "name": "default"
+    }
+  ]
+}

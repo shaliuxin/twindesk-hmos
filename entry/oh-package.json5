@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "3.3.0",
+  "description": "TwinDesk 鸿蒙版入口（ArkWeb 壳）",
+  "main": "",
+  "author": "",
+  "license": "GPL-3.0",
+  "dependencies": {
+    "libtdmirror.so": "file:./src/main/cpp/types/libtdmirror"
+  }
+}

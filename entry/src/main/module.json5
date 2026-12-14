@@ -1,0 +1,73 @@
+{
+  "module": {
+    "name": "entry",
+    "type": "entry",
+    "description": "$string:module_desc",
+    "mainElement": "EntryAbility",
+    // 三种形态共用一套代码：ArkWeb 壳加载原版 web 前端。
+    //   PC(2in1) / 平板：渲染原版「电脑版」桌面界面；
+    //   手机：渲染原版「安卓版」界面（web 前端据视口断点自动切换紧凑布局）。
+    // 折叠屏展开后视口变宽，web 前端自动切回电脑版界面（前端 600vp/840vp 断点）。
+    "deviceTypes": ["phone", "tablet", "2in1"],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": true,
+        "skills": [
+          {
+            "entities": ["entity.system.home"],
+            "actions": ["action.system.home"]
+          }
+        ]
+      }
+    ],
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET",
+        "reason": "$string:reason_internet",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "always"
+        }
+      },
+      {
+        "name": "ohos.permission.GET_NETWORK_INFO",
+        "reason": "$string:reason_network_info",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "always"
+        }
+      },
+    // 镜像抓屏（#22 实验结论，2026-12-09 真机实证）：ohos.permission.CAPTURE_SCREEN 声明后
+    // hdc install 报 code:9568289 grant request permissions failed（PermissionName 明确指向它），
+    // 与 READ_PASTEBOARD 同罪——调试签名 Profile 无其 ACL。且不声明时 AVScreenCaptureRecorder
+    // create/init/startRecording 全「成功」但 6 秒录制 0 字节（静默不产帧）、setPickerMode(SCREEN_ONLY)
+    // 亦不弹授权框。即：普通应用+调试签名下抓屏路线平台级阻断。
+    // 唯一出路：AGC「ACL 权限」页申请 CAPTURE_SCREEN 获批后重新自动签名（同 READ_PASTEBOARD 升级路径）。
+    // 升级前保持不声明。
+    // 剪贴板同步（发送方向 = 读本机剪贴板）：ohos.permission.READ_PASTEBOARD 是
+    // system_basic 级受限权限（user_grant，since 11）。DevEco/AGC 自动签名的调试
+    // Profile 不含其 ACL（实测 p7b 内 acls.allowed-acls=[]），一旦在此声明，
+    // hdc install 即报 code:9568289 grant request permissions failed（GridCraft/
+    // RustDesk 两个前作项目同此结论，见 craft-鸿蒙移植通用检查清单.md §GridCraft 坑1）。
+    // 因此不声明；发送方向由 Index.ets 的 PasteButton 安全控件兜底（点击授予
+    // 临时免权读取窗口，窗口持续到灭屏/切后台，无需任何签名配置）。
+    // 升级路径：在 AGC「ACL 权限」页申请该受限权限获批后，DevEco 重新自动签名
+    // （勾「受限ACL权限」）并取消下面注释，即可升级为全自动读取：
+    // {
+    //   "name": "ohos.permission.READ_PASTEBOARD",
+    //   "reason": "$string:reason_pasteboard",
+    //   "usedScene": { "abilities": ["EntryAbility"], "when": "inuse" }
+    // }
+    ]
+  }
+}

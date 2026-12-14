@@ -1,0 +1,19 @@
+{
+  "app": {
+    // TwinDesk 鸿蒙版 —— ArkWeb(WebView) 壳加载原版 web/ 前端，界面与原版桌面版 1:1 一致。
+    //
+    // 包名铁律：本项目专属 bundleName = cn.shaliuxin.twindesk，绝不复用旧项目包名
+    // （避免华为 .p7b Profile 撞车 9568263 版本降级 / 覆盖旧 App / 上架后包名永久不可改）。
+    // 包名里不含华为保留词（如 ohos / harmony）。
+    "bundleName": "cn.shaliuxin.twindesk",
+    "vendor": "shaliuxin",
+    // 版本跟随上游原版（桌面端安装版 package.json version 3.3.4 → 30304，
+    // versionCode = major×10000 + minor×100 + patch 机械映射），不另立体系。
+    "versionCode": 30304,
+    "versionName": "3.3.4",
+    "icon": "$media:app_icon",
+    "label": "$string:app_name",
+    "minAPIVersion": 12,
+    "targetAPIVersion": 26
+  }
+}
