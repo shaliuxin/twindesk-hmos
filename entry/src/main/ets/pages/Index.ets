@@ -106,7 +106,9 @@ struct Index {
       // 任务 #14：收屏信令推送缝——ScreenSync._relay/_pushRemote 产出的消息经此注入 web
       // （screen-viewer.js 的 window.__tdScreen.onRtc）。
       this.core.setScreenPush((js: string) => {
-        this.controller.runJavaScript(js).catch(() => {});
+        this.controller.runJavaScript(js)
+          .then(() => { hilog.info(DOMAIN, 'twindesk', '[diag] screen push runJavaScript ok'); })
+          .catch((e: Error) => { hilog.warn(DOMAIN, 'twindesk', `[diag] screen push runJavaScript err: ${e.message}`); });
       });
     } catch (e) {
       hilog.warn(DOMAIN, 'twindesk', `aboutToAppear: ${(e as Error).message}`);
@@ -435,6 +437,38 @@ struct Index {
     this.core.setMapSkipFlag(on === true);
   }
 
+  // #50：渲染层设置开关写入链路（鼠标/键盘标签「打不开」的修复）：
+  // 桩 macshare-stub.js 的 setKvm/setKeys/setNet/setPhone 由 no-op 改为路由到此处 → core 持久化 + 回显。
+  tdSetKvm(json: string): void {
+    this.core.setKvmOpts(String(json || '{}'));
+  }
+
+  tdSetKeys(json: string): void {
+    this.core.setKeysOpts(String(json || '{}'));
+  }
+
+  tdSetNet(json: string): void {
+    this.core.setNetOpts(String(json || '{}'));
+  }
+
+  tdSetPhone(json: string): void {
+    this.core.setPhoneOpts(String(json || '{}'));
+  }
+
+  // #51：通知/音频/文件共享标签的开关写入链路（与 #50 同模式）：
+  // 桩 setNotifs/setAudio/setFiles（含 setShareOn 归一化为 {shareOn}）路由到此处 → core 持久化 + 回显。
+  tdSetNotifs(json: string): void {
+    this.core.setNotifsOpts(String(json || '{}'));
+  }
+
+  tdSetAudio(json: string): void {
+    this.core.setAudioOpts(String(json || '{}'));
+  }
+
+  tdSetFiles(json: string): void {
+    this.core.setFilesOpts(String(json || '{}'));
+  }
+
   tdCopyText(value: string): void {
     this.core.copyText(String(value || ''));
   }
@@ -475,6 +509,11 @@ struct Index {
     this.core.screenRtc(String(json || '{}'));
   }
 
+  // 远控输入（screen-viewer.js 输入捕获层 → in.*）：转发主链路发往被控端。
+  tdRemoteInput(json: string): void {
+    this.core.remoteInput(String(json || '{}'));
+  }
+
   // 诊断缝（任务 #14 排障）：web 收屏层的关键动作日志直接进 hilog，
   // 用于定位「信令通但覆盖层不出画」类问题。仅日志，无副作用。
   tdScreenLog(msg: string): void {
@@ -485,6 +524,12 @@ struct Index {
   // 本机作为手机侧发 phone.mirror {open}，请 GT37 开/关镜像窗口。
   tdPhoneScreen(open: boolean): void {
     this.core.phoneScreen(open === true);
+  }
+
+  // #52 共享屏幕页页内设置（#52 归位）：渲染层 macshare-stub setPcScreen(partial) 序列化传入，
+  // core 持久化并作为编码器上限关联 phone.mirror 管线（maxHeight/mbps/fps 取 min）。
+  tdPcScreenCfg(json: string): void {
+    this.core.setPcScreenCfg(json);
   }
 
   // 多设备开关（#25 M1）：桌面版 multi.js set() = store.write(multi.json) + app.relaunch() + app.quit()
@@ -562,6 +607,28 @@ struct Index {
     }
   }
 
+  // 诊断（#14 收屏断点定位）：读取 web 渲染层关键全局对象存在性。用 runJavaScript 的返回值
+  // 在 ArkTS 侧直接 hilog（不依赖 TDHmos web→ArkTS 通道），以判定 screen-viewer.js 是否
+  // 成功设置 window.__tdScreen、protocol.js 是否设置 window.MacShareProtocol。
+  private diagWebState(): void {
+    try {
+      this.controller.runJavaScript(
+        'JSON.stringify({msp:typeof window.MacShareProtocol,mod:(typeof module!=="undefined"),' +
+        'tdPush:typeof window.__tdPushScreen,tdPushState:typeof window.__tdPushState,' +
+        'tdScreen:typeof window.__tdScreen,' +
+        'svLoaded:window.__svLoaded,svErr:window.__svErr,' +
+        'svScript:(function(){var s=document.querySelectorAll("script");for(var i=0;i<s.length;i++){if((s[i].src||"").indexOf("screen-viewer")>=0)return s[i].src;}return "MISSING";})(),' +
+        'errs:(window.__errs||[]).slice(0,3)})'
+      ).then((r: string) => {
+        hilog.info(DOMAIN, 'twindesk', `[diag] web globals: ${r}`);
+      }).catch((e: Error) => {
+        hilog.warn(DOMAIN, 'twindesk', `[diag] web globals err: ${e.message}`);
+      });
+    } catch (e) {
+      hilog.warn(DOMAIN, 'twindesk', `diagWebState: ${(e as Error).message}`);
+    }
+  }
+
   onBackPress(): boolean {
     try {
       if (this.controller.accessBackward()) {
@@ -628,8 +695,10 @@ struct Index {
               'tdConnectAgain', 'tdDisconnect', 'tdForget', 'tdSetRoute', 'tdCopyText',
               'tdSetActivePeer', 'tdForgetPeer', 'tdSetMesh', 'tdSetMapSkip',
               'tdSetClipboard', 'tdCopyHistory', 'tdClearHistory',
-              'tdOpenMonitor', 'tdRemoteScreen', 'tdSetMonitor', 'tdScreenRtc', 'tdScreenLog',
-              'tdPhoneScreen', 'tdSetMulti', 'tdPickSendFiles'
+              'tdOpenMonitor', 'tdRemoteScreen', 'tdSetMonitor', 'tdScreenRtc', 'tdScreenLog', 'tdRemoteInput',
+              'tdPhoneScreen', 'tdPcScreenCfg', 'tdSetMulti', 'tdPickSendFiles',
+              'tdSetKvm', 'tdSetKeys', 'tdSetNet', 'tdSetPhone',
+              'tdSetNotifs', 'tdSetAudio', 'tdSetFiles'
             ]
           })
           .onPageBegin((event) => {
@@ -644,6 +713,8 @@ struct Index {
               hilog.info(DOMAIN, 'twindesk', `page end: ${event.url}`);
             }
             this.injectBridge();
+            // #14 断点定位：页面加载完成后读取 web 全局对象存在性（延迟 1.5s 等脚本初始化）。
+            setTimeout(() => { this.diagWebState(); }, 1500);
             this.scheduleCoreStart();
             // #37-P2 收屏观看：Web 页（含 screen-viewer.js）加载完成 → 发 screen.ctl
             // 请对端分享。延后 300ms 等渲染层脚本初始化完毕。

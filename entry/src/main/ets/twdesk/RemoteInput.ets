@@ -25,8 +25,12 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { MsgType } from './Protocol';
 import {
+  TdKeyCodes, TD_META_SHIFT, TD_META_ALT, TD_META_CTRL, TD_META_META,
+  tdMetaShiftKey, tdMetaAltKey, tdMetaCtrlKey, tdMetaMetaKey, tdMetaDump,
+} from './KeyCodes';
+import {
   tdInputIs2in1, tdInputRequestAuth, tdInputQueryAuth,
-  tdInputMouseMove, tdInputMouseButton, tdInputWheel,
+  tdInputMouseMove, tdInputMouseButton, tdInputWheel, tdInputKey,
 } from 'libtdinput.so';
 
 const DOMAIN: number = 0xFF00;
@@ -35,6 +39,9 @@ const TAG: string = 'twindesk';
 export class RemoteInput {
   private active: boolean = false;          // 是否收到过输入（远控活跃）
   private is2in1: boolean | null = null;   // 形态缓存（首查后不再问）
+  // #48 键盘修饰位跟踪（phone.in a:'k' 的 m 字段，Android meta 位）：
+  // 当前已按差量注入的修饰键通用位（shift/alt/ctrl/meta），_applyMeta 据此差量按放。
+  private metaHeld: number = 0;
   private lastAuthReqMs: number = 0;       // 授权请求节流（ms 时间戳）
   private authRequested: boolean = false;  // 已触发过授权请求
   // 统计（hilog 节流日志 + 状态上报用）
@@ -99,11 +106,7 @@ export class RemoteInput {
       const rc: number = tdInputWheel(this.clamp(x), this.clamp(y), v, h);
       this.trackRc(rc);
     } else if (a === 'k') {
-      // Android keycode（msg['k']）→ OHOS keycode 映射未实现（OHOS 键码体系与
-      // AKEYCODE 的对应关系需真机验证；C++ 侧 tdInputKey 能力已就绪）。如实记日志。
-      this.nKey++;
-      hilog.debug(DOMAIN, TAG,
-        `[remote] phone.in a:'k' ignored（Android keycode=${String(msg['k'])} d=${String(msg['d'])} 映射未实现）`);
+      this._onKey(msg);
     } else if (a === 'z') {
       // 捏合（双指缩放）需要触摸注入或轴缩放事件，本期不做（用户选定鼠标注入路线）。
       this.nPinch++;
@@ -124,6 +127,114 @@ export class RemoteInput {
       // 注入失败可能是未授权（rc 由系统定义）：触发一次授权请求（节流内自动去重）。
       this.ensureAuth();
     }
+  }
+
+  // ---- #48 键盘（phone.in a:'k' {d, k, m}）----
+  // 事实链（逐行核验）：
+  //   phoneview-renderer.js:446-451 捕获 keydown/keyup → IPC t:'key'（含 shift/ctrl/meta 位）；
+  //   phoneview.js:700-707 PhoneType.fromWindow 定键位 → KeyState.event（android-keys.js:52-60）
+  //   出 {keycode, meta} → phoneinput.js:59-61 发 {a:'k', d, k, m}。
+  //   每个键（含修饰键本身）都是独立事件；m = 当前按住修饰位的并集（含本事件，
+  //   android-keys.js:53-56 先记 held 再算 meta）。
+  // 策略：修饰键以 m 位为唯一事实源（_applyMeta 差量按放），修饰键自身的独立事件
+  //   （59/60 shift、113/114 ctrl、57/58 alt、117/118 meta）不再单独注入——
+  //   避免同一修饰键 double-press（OH_Input 键事件无 repeat 语义，重复按下可能卡键）；
+  //   其余键码经 TdKeyCodes.fromAndroid 映射后注入。
+  private _onKey(msg: Record<string, Object>): void {
+    this.nKey++;
+    const acode: number = Number(msg['k']) || 0;
+    const down: boolean = Number(msg['d']) === 1;
+    const meta: number = Number(msg['m']) || 0;
+    this._applyMeta(meta);
+    // 修饰键自身：m 位已处理，不重复注入。
+    if (acode === 59 || acode === 60 || acode === 113 || acode === 114 ||
+      acode === 57 || acode === 58 || acode === 117 || acode === 118) {
+      return;
+    }
+    const oh: number = TdKeyCodes.fromAndroid(acode);
+    if (oh < 0) {
+      // 无 OHOS 对应（如 APP_SWITCH=187/WAKEUP=224/ALL_APPS=284）：如实记日志，不编造。
+      hilog.debug(DOMAIN, TAG,
+        `[remote] phone.in a:'k' code=${acode}（meta=${tdMetaDump(meta)}）无 OHOS 对应，忽略（${down ? 'down' : 'up'}）`);
+      return;
+    }
+    const rc: number = tdInputKey(oh, down ? 1 : 0);
+    this.trackRc(rc);
+    hilog.debug(DOMAIN, TAG,
+      `[remote] key ${acode}->${oh} ${down ? 'down' : 'up'} meta=${tdMetaDump(meta)} rc=${rc}`);
+  }
+
+  // meta 位差量修饰键（OHOS 键码 2047/2045/2072/2076）。通用位判「是否按住」
+  // （左右变体位 0x40/0x80 等同置，KeyCodes.ets 头注释）；NUM_LOCK_ON 位无 OHOS 对应，仅记录。
+  private _applyMeta(meta: number): void {
+    let want: number = 0;
+    if ((meta & TD_META_SHIFT) !== 0) {
+      want |= TD_META_SHIFT;
+    }
+    if ((meta & TD_META_ALT) !== 0) {
+      want |= TD_META_ALT;
+    }
+    if ((meta & TD_META_CTRL) !== 0) {
+      want |= TD_META_CTRL;
+    }
+    if ((meta & TD_META_META) !== 0) {
+      want |= TD_META_META;
+    }
+    if (want === this.metaHeld) {
+      return;
+    }
+    const released: number = this.metaHeld & ~want;
+    if ((released & TD_META_SHIFT) !== 0) {
+      tdInputKey(tdMetaShiftKey(), 0);
+    }
+    if ((released & TD_META_ALT) !== 0) {
+      tdInputKey(tdMetaAltKey(), 0);
+    }
+    if ((released & TD_META_CTRL) !== 0) {
+      tdInputKey(tdMetaCtrlKey(), 0);
+    }
+    if ((released & TD_META_META) !== 0) {
+      tdInputKey(tdMetaMetaKey(), 0);
+    }
+    const pressed: number = want & ~this.metaHeld;
+    if ((pressed & TD_META_SHIFT) !== 0) {
+      tdInputKey(tdMetaShiftKey(), 1);
+    }
+    if ((pressed & TD_META_ALT) !== 0) {
+      tdInputKey(tdMetaAltKey(), 1);
+    }
+    if ((pressed & TD_META_CTRL) !== 0) {
+      tdInputKey(tdMetaCtrlKey(), 1);
+    }
+    if ((pressed & TD_META_META) !== 0) {
+      tdInputKey(tdMetaMetaKey(), 1);
+    }
+    hilog.info(DOMAIN, TAG, `[remote] meta 差量：held ${tdMetaDump(this.metaHeld)} -> ${tdMetaDump(want)}（raw=0x${meta.toString(16)}）`);
+    this.metaHeld = want;
+  }
+
+  // ---- #48 phone.pointer {on, x?, y?}（protocol.js:257）----
+  // 语义：电脑侧告知「Mac 的指针在哪」，安卓侧画虚拟指针（phoneinput.js:5）。
+  // 偏差（如实记录）：鸿蒙版无虚拟指针渲染层——on=true 且带坐标时直接注入真实指针
+  // （tdInputMouseMove，x/y 为 PhoneShare.sendState 上报的 sw/sh 空间，与 phone.in a:'m'
+  // 同空间）；on=false 无对应行为，记日志。
+  onPointer(msg: Record<string, Object>): void {
+    const on: boolean = msg['on'] === true;
+    if (!on) {
+      hilog.debug(DOMAIN, TAG, '[remote] phone.pointer on=false（无虚拟指针渲染，忽略）');
+      return;
+    }
+    const x: number = Number(msg['x']);
+    const y: number = Number(msg['y']);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      hilog.debug(DOMAIN, TAG, '[remote] phone.pointer on=true 无坐标，忽略');
+      return;
+    }
+    this.active = true;
+    this.ensureAuth();
+    const rc: number = tdInputMouseMove(this.clamp(x), this.clamp(y));
+    this.trackRc(rc);
+    hilog.info(DOMAIN, TAG, `[remote] phone.pointer -> (${Math.round(x)},${Math.round(y)}) rc=${rc}`);
   }
 
   // 远控是否活跃（状态上报用）。

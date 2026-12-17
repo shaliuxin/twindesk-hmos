@@ -20,6 +20,7 @@ import { MirrorProbe } from './MirrorProbe';
 import { PhoneShare } from './PhoneShare';
 import { RemoteInput } from './RemoteInput';
 import { TdFiles } from './Files';
+import { KvmInput } from './KvmInput';
 
 const DOMAIN: number = 0xFF00;
 
@@ -34,10 +35,15 @@ export class TwinDeskCore {
   private link: Link = new Link();
   private clip: TdClipSync = new TdClipSync();
   private phone: PhoneShare = new PhoneShare();
+  // #52 共享屏幕页页内设置（maxHeight/mbps/fps 等）：渲染层 setPcScreen 序列化传入，
+  // 合并保存并作为 phone.mirror 管线编码器上限（PhoneShare.startPipeline 取 min）。
+  private pcScreenCfg: Record<string, Object> = {};
   // #32-#34 远控输入：电脑侧镜像窗鼠标事件（phone.in）→ 本机 OH_Input 注入。
   private remote: RemoteInput = new RemoteInput();
   // #37-P2 文件接收（PC→手机）：file.offer/accept/chunk/end 闭环，落盘沙箱 Download/TwinDesk。
   private files: TdFiles = new TdFiles();
+  // #48 M3 KVM 被驱动状态机：桌面鼠标移入本机区域 → kvm.take/accept → k.* 注入（KvmInput.ets）。
+  private kvm: KvmInput = new KvmInput();
   // #30 修复：正在跑镜像的链路 id——只有这条链路断开才停管线（其它链路抖动不影响镜像）。
   private mirrorLinkId: string | null = null;
   private screen: TdScreenSync = new TdScreenSync();
@@ -51,6 +57,65 @@ export class TwinDeskCore {
   private meshOpts: Record<string, Object> = { 'autoJoin': true, 'shareLogs': true, 'collectLogs': true };
   // KVM 图跳过开关（原版 ipc.js:157 setMapSkip → layoutSync.setSkip；消费方为 M3 KVM，此处仅持久化+回显）。
   private mapSkipFlag: boolean = true;
+  // #50 渲染层设置开关写入链路：桩 macshare-stub.js 的 setKvm/setKeys/setNet/setPhone 原为 no-op，
+  // 鼠标/键盘标签所有开关「打不开」（点击后被心跳状态推回）。此处持有各设置节（默认值镜像桩 STATE），
+  // 合并渲染层 partial → 持久化（preferences 'td_settings'）→ buildState 回显。
+  // 键集镜像桩 macshare-stub.js 的 STATE（kvm/keys 全键）：__tdPushState 是整节替换，
+  // 缺键会让渲染层读到 undefined（如 s.kvm.jumps / s.keys.modMap），故全键齐备。
+  // 嵌套节（jumps/portalsByPeer/linkedBy/modMap）用 JSON.parse 构造：ArkTS 禁无类型对象字面量。
+  private webKvm: Record<string, Object> = {
+    'jumps': JSON.parse('{}') as Record<string, Object>, 'mouse': false, 'keyboard': false,
+    'driveOther': true, 'beDriven': true, 'resistancePx': 120,
+    'crossingModifier': '', 'stayFullscreen': false, 'portalsOn': false,
+    'portalsByPeer': JSON.parse('{}') as Record<string, Object>, 'pcSide': '', 'along': '',
+    'speed': 1, 'reverseScroll': false, 'linked': true,
+    'linkedBy': JSON.parse('{}') as Record<string, Object>, 'gestures': true, 'shakeHome': false,
+    'syncPads': false, 'ble': true, 'hotkeySwitch': false, 'shakeLevel': 'normal',
+  };
+  private webKeys: Record<string, Object> = {
+    'swapCtrlCmd': true, 'hotkey': 'AltRight', 'lockKeys': 'Scrolllock',
+    'emergencyKeys': 'Control+Alt+Command+Escape',
+    'modMap': JSON.parse('{"on":false,"keys":{}}') as Record<string, Object>,
+  };
+  // net/phone 同样全键镜像桩 STATE：phone 节的 nearby 被渲染层 renderSidebar 直接 .map
+  //（mesh/app.js:298），缺键即白屏；phone 的设置在 settings 子节（渲染层 setPhone 传平铺 partial，
+  // 状态读 phone.settings.*，故合并写入 settings）。
+  private webNet: Record<string, Object> = {
+    'ble': true, 'blePc': false, 'bleWifiOff': true,
+    'hotspots': JSON.parse('{}') as Record<string, Object>, 'tailscale': true, 'bleInput': false,
+    'fallback': false, 'relay': JSON.parse('{"addr":"","key":""}') as Record<string, Object>, 'radio': 'on',
+  };
+  private webPhone: Record<string, Object> = {
+    'nearby': JSON.parse('[]') as Array<Object>, 'assets': 0,
+    'settings': JSON.parse('{"sound":false,"bitrateMbps":8,"maxSize":0,"wallpaper":true,"input":"adb","inputPicked":false,"mirror":"auto","soundVia":"auto","controls":"top","enterSends":true,"enterAll":false,"uhid":false,"arrowSwipe":false,"hover":true,"direct":false,"lowLatency":false}') as Record<string, Object>,
+  };
+  // #51 通知/音频/文件共享三节同样全键镜像桩 STATE：此前 setNotifs/setAudio/setFiles 为 no-op，
+  // 三标签的开关「打不开」（点击无写入、无回显）。键集镜像 macshare-stub.js STATE 的
+  // notifs/audio/files 节；__tdPushState 整节替换语义，缺键即渲染层读 undefined。
+  // 注意 files 节：buildState 里与 Files.ets 运行时 view() 合并（设置键在前、运行时键覆盖同名）。
+  private webNotifs: Record<string, Object> = {
+    'send': false, 'receive': true, 'hideText': false, 'batteryAlerts': false,
+    'muted': JSON.parse('[]') as Array<Object>, 'style': '', 'look': 'card', 'otpCopy': false,
+    'takeAll': false,
+    'quiet': JSON.parse('{"on":false,"from":"22:00","to":"07:00"}') as Record<string, Object>,
+    'phoneApps': JSON.parse('{}') as Record<string, Object>,
+    'fromApps': JSON.parse('{}') as Record<string, Object>,
+    'history': JSON.parse('[]') as Array<Object>, 'apps': JSON.parse('[]') as Array<Object>,
+  };
+  private webAudio: Record<string, Object> = {
+    'receive': false, 'volume': 1, 'send': false, 'muteLocal': false,
+    'routes': JSON.parse('{}') as Record<string, Object>, 'sync': false, 'ownMode': 'system',
+    'ownOuts': JSON.parse('[]') as Array<Object>, 'phoneMedia': false, 'phoneBt': false,
+    'micSend': false, 'micReceive': false, 'micDevice': '', 'micOut': '', 'phoneBtDevice': '',
+  };
+  private webFiles: Record<string, Object> = {
+    'dropToMac': false, 'shelf': false, 'clipReceived': false, 'outboxHours': 24, 'shareOn': false,
+    'shareFolder': '', 'mountMac': false, 'mountFrom': 'all', 'acceptFromMac': false, 'edgeDrag': false,
+    'shortcuts': false, 'copyKeys': 'Control+Alt+C', 'pasteKeys': 'Control+Alt+V', 'plain': false,
+    'receivedFolder': '',
+    'smb': JSON.parse('{}') as Record<string, Object>, 'incoming': JSON.parse('[]') as Array<Object>,
+    'drag': JSON.parse('{}') as Record<string, Object>, 'clip': JSON.parse('{}') as Record<string, Object>,
+  };
 
   // 初始化：加载身份、装载已存配对、起发现与链路。pushState 回调由 Index.ets 注入（runJavaScript）。
   async init(ctx: Context, pushState: ((stateJson: string) => void) | null): Promise<void> {
@@ -58,6 +123,7 @@ export class TwinDeskCore {
     this.onPushState = pushState;
     this.device = await tdLoadIdentity(ctx);
     this._loadMeshOpts();
+    this._loadWebSettings();
     const discEvents: TdDiscoveryEvents = new TdDiscoveryEvents();
     discEvents.onChange = () => this.push();
     discEvents.onStatus = (on: boolean, err: string) => {
@@ -124,6 +190,12 @@ export class TwinDeskCore {
       if (wl) {
         const hubOk: boolean = wl.sendBusiness({ 't': MsgType.HUB_SET, 'what': 'files', 'on': true } as Record<string, Object>);
         hilog.info(DOMAIN, 'twindesk', `[core] hub.set files=true -> ${id} ok=${hubOk}`);
+        // #48 M3 KVM 握手：声明本机可自行应用 phone.in（激活桌面路径 A——PhoneBridge
+        // phone-bridge.js:91-93：收到 phone.input{on:true} 才置 phoneInput=true，
+        // drives() 才为真，Kvm._drive 才走本地转译）。桌面若拒绝会回 phone.input.ask，
+        // 本机在 onMessage 特判里幂等重发。
+        const piOk: boolean = wl.sendBusiness({ 't': MsgType.PHONE_INPUT, 'on': true, 'via': 'phone' } as Record<string, Object>);
+        hilog.info(DOMAIN, 'twindesk', `[core] phone.input{on:true} -> ${id} ok=${piOk}（KVM 路径 A 握手）`);
       }
       // 镜像探针 P2（#21）：welcome 后配对记录已就绪，用其地址/端口测 HTTPS POST 通道。
       // P4（#22 传输层）：TLSSocket + ca 证书固定测同端口（GT37 自签名证书已内嵌 MirrorProbe）。
@@ -140,6 +212,7 @@ export class TwinDeskCore {
       this.clip.onClosed();
       this.screen.onClosed(); // 收屏：停流、清 remote（screen.js:55-65）
       this.files.onClosed(); // #37-P2 文件：在收文件全部中止（删半截文件，同 Files.kt:309-318）
+      this.kvm.onClosed(id); // #48 M3 KVM：驱动方链路断开 → 全释放回 home（等价上游 _onPeerDown→_linkLost，kvm.js:319-325）
       // #30 修复：手机分享按链路停——只有「跑镜像的那条链路」断开才停管线，
       // 其它链路抖动不影响正在运行的镜像（上游 PhoneMirror 同语义，但多链路下需区分）。
       if (this.mirrorLinkId === id) {
@@ -167,6 +240,33 @@ export class TwinDeskCore {
       // 特判（任何已配对电脑的镜像窗口都能控制本机，多链路下语义一致）。
       if (String(msg['t'] || '') === MsgType.PHONE_IN) {
         this.remote.handle(msg);
+        return;
+      }
+      // #48 M3 KVM（被驱动侧）：kvm.* 握手与 k.* 输入族是本机行为（OH_Input 作用于本地
+      // 输入系统），与消息来自哪条链路无关——同 PHONE_IN/PHONE_MIRROR_WANT 一样在业务
+      // 主链路门控**之前**特判；应答必须回在来源链路上（kvm.accept/refuse 经来源链路）。
+      // kvm.accept/refuse/next 是桌面→本机的下行回执/导航指令，本机不产生也不消费，
+      // 不入清单（落默认日志）。
+      const tk: string = String(msg['t'] || '');
+      if (this._isKvmType(tk)) {
+        const wl2: Link | null = this.manager.get(id);
+        this.kvm.handle(tk, msg, id, wl2 ? (m: Record<string, Object>): boolean => wl2.sendBusiness(m) : null);
+        return;
+      }
+      // #48 握手补充：桌面拒绝本机 phone.input 声明时发 phone.input.ask（phone-bridge.js:739）
+      // ——本机重新声明一次（幂等）；phone.input.via 仅记录；phone.pointer 是电脑侧要求
+      // 手机画虚拟指针/移动指针（protocol.js:264-265）——鸿蒙无虚拟指针渲染，直接注入
+      // 真实指针（偏差记录于 RemoteInput.onPointer）。
+      if (tk === MsgType.PHONE_INPUT_ASK) {
+        const wl3: Link | null = this.manager.get(id);
+        if (wl3) {
+          const ok: boolean = wl3.sendBusiness({ 't': MsgType.PHONE_INPUT, 'on': true, 'via': 'phone' } as Record<string, Object>);
+          hilog.info(DOMAIN, 'twindesk', `[core] phone.input.ask -> 重发 phone.input{on:true} ok=${ok}`);
+        }
+        return;
+      }
+      if (tk === MsgType.PHONE_POINTER) {
+        this.remote.onPointer(msg);
         return;
       }
       // #37-P2 文件（2026-12-13 修复）：file.* 族按「任意已配对链路」路由——上游安卓 Core.kt:530-548
@@ -264,6 +364,19 @@ export class TwinDeskCore {
     }
     this.onPushState = null;
     this.onPushScreen = null;
+  }
+
+  // #48 M3 KVM：onMessage 门控前特判的「KVM 族」清单（17 种）。
+  // 类型字符串权威出处 = twindesk-src/shared/protocol.js:113-143；语义出处 =
+  // windows/mesh/kvm.js（被驱动状态机）。kvm.accept / kvm.refuse / kvm.next 不入清单：
+  // 它们是桌面侧的回执/导航指令，本机不产生也不消费（落默认日志）。
+  private _isKvmType(t: string): boolean {
+    return t === MsgType.KVM_LAYOUT || t === MsgType.KVM_TAKE || t === MsgType.KVM_RELEASE ||
+      t === MsgType.KVM_HOME || t === MsgType.KVM_LINK || t === MsgType.KVM_LOCK ||
+      t === MsgType.KVM_DISPLAYS || t === MsgType.KVM_IDENTIFY || t === MsgType.KVM_CAPS ||
+      t === MsgType.K_MOVE || t === MsgType.K_CROSSING_MODIFIERS ||
+      t === MsgType.K_DOWN || t === MsgType.K_UP || t === MsgType.K_WHEEL ||
+      t === MsgType.K_KEY_DOWN || t === MsgType.K_KEY_UP || t === MsgType.K_GESTURE;
   }
 
   // ---- 桥接方法（对应 ipc.js handler）----
@@ -471,6 +584,133 @@ export class TwinDeskCore {
     this.push();
   }
 
+  // ---- #50 渲染层设置开关写入链路（鼠标/键盘标签「打不开」的修复）----
+
+  // 加载已存设置节（preferences 'td_settings'；幂等，缺省用字段默认值）。
+  private _loadWebSettings(): void {
+    if (!this.ctx) {
+      return;
+    }
+    try {
+      const store: preferences.Preferences = preferences.getPreferencesSync(this.ctx, { name: 'td_settings' });
+      this._mergeSection(this.webKvm, store.getSync('kvm', '') as string);
+      this._mergeSection(this.webKeys, store.getSync('keys', '') as string);
+      this._mergeSection(this.webNet, store.getSync('net', '') as string);
+      this._mergeSection(this.webPhone, store.getSync('phone', '') as string);
+      this._mergeSection(this.webNotifs, store.getSync('notifs', '') as string);
+      this._mergeSection(this.webAudio, store.getSync('audio', '') as string);
+      this._mergeSection(this.webFiles, store.getSync('files', '') as string);
+    } catch (e) {
+      hilog.warn(DOMAIN, 'twindesk', `_loadWebSettings: ${(e as Error).message}`);
+    }
+  }
+
+  // 把 JSON partial 的标量/嵌套值合并进节对象（渲染层只传它改过的键）。
+  private _mergeSection(cur: Record<string, Object>, json: string): void {
+    if (!json) {
+      return;
+    }
+    try {
+      const m: Record<string, Object> = JSON.parse(json) as Record<string, Object>;
+      for (const k of Object.keys(m)) {
+        const v: Object | null = m[k];
+        if (v !== undefined && v !== null) {
+          cur[k] = v;
+        }
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, 'twindesk', `_mergeSection: ${(e as Error).message}`);
+    }
+  }
+
+  private _persistSection(name: string, section: Record<string, Object>): void {
+    try {
+      if (this.ctx) {
+        const store: preferences.Preferences = preferences.getPreferencesSync(this.ctx, { name: 'td_settings' });
+        store.putSync(name, JSON.stringify(section));
+        store.flush();
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, 'twindesk', `_persistSection ${name}: ${(e as Error).message}`);
+    }
+  }
+
+  // 渲染层 api.setKvm(partial)（原版 ipc.js change('kvm',…)）：合并 → 持久化 → 推送回显。
+  setKvmOpts(json: string): void {
+    this._mergeSection(this.webKvm, json);
+    this._persistSection('kvm', this.webKvm);
+    hilog.info(DOMAIN, 'twindesk', `[core] setKvm ${json}`);
+    this.push();
+  }
+
+  // 渲染层 api.setKeys(partial)（hotkey / swapCtrlCmd 等）。
+  setKeysOpts(json: string): void {
+    this._mergeSection(this.webKeys, json);
+    this._persistSection('keys', this.webKeys);
+    hilog.info(DOMAIN, 'twindesk', `[core] setKeys ${json}`);
+    this.push();
+  }
+
+  // 渲染层 api.setNet(partial)（bleInput）。
+  setNetOpts(json: string): void {
+    this._mergeSection(this.webNet, json);
+    this._persistSection('net', this.webNet);
+    hilog.info(DOMAIN, 'twindesk', `[core] setNet ${json}`);
+    this.push();
+  }
+
+  // #51 渲染层 api.setNotifs(partial)（通知标签：send/receive/hideText/batteryAlerts 等）。
+  setNotifsOpts(json: string): void {
+    this._mergeSection(this.webNotifs, json);
+    this._persistSection('notifs', this.webNotifs);
+    hilog.info(DOMAIN, 'twindesk', `[core] setNotifs ${json}`);
+    this.push();
+  }
+
+  // #51 渲染层 api.setAudio(partial)（音频标签：receive/send/volume/muteLocal 等）。
+  setAudioOpts(json: string): void {
+    this._mergeSection(this.webAudio, json);
+    this._persistSection('audio', this.webAudio);
+    hilog.info(DOMAIN, 'twindesk', `[core] setAudio ${json}`);
+    this.push();
+  }
+
+  // #51 渲染层 api.setFiles(partial) / api.setShareOn(on)（文件共享标签）。
+  // setShareOn 在桩里归一化为 {shareOn:bool} 走同一入口（原版 ipc.js:328 smb.setShareOn）。
+  setFilesOpts(json: string): void {
+    this._mergeSection(this.webFiles, json);
+    this._persistSection('files', this.webFiles);
+    hilog.info(DOMAIN, 'twindesk', `[core] setFiles ${json}`);
+    this.push();
+  }
+
+  // 渲染层 api.setPhone(partial)（手机输入方式 input 等）。渲染层传平铺 partial
+  //（{input, inputPicked} 等），状态读 phone.settings.*，故同名键写入 settings 子节，
+  // settings 没有的键（如 bridge）才落顶层。
+  setPhoneOpts(json: string): void {
+    try {
+      const m: Record<string, Object> = JSON.parse(json || '{}') as Record<string, Object>;
+      const st = this.webPhone['settings'] as Record<string, Object>;
+      const stKeys: string[] = Object.keys(st);
+      for (const k of Object.keys(m)) {
+        const v: Object | null = m[k];
+        if (v === null || v === undefined) {
+          continue;
+        }
+        if (stKeys.includes(k)) {
+          st[k] = v;
+        } else {
+          this.webPhone[k] = v;
+        }
+      }
+    } catch (e) {
+      hilog.warn(DOMAIN, 'twindesk', `setPhoneOpts parse: ${(e as Error).message}`);
+    }
+    this._persistSection('phone', this.webPhone);
+    hilog.info(DOMAIN, 'twindesk', `[core] setPhone ${json}`);
+    this.push();
+  }
+
   // api.setClipboard(partial)（同 ipc.js:159）：更新剪贴板同步设置并应用。
   // 渲染层传 JSON 字符串（对象字面量经 javaScriptProxy 传参类型不可控，统一走 JSON）。
   setClipboard(json: string): void {
@@ -575,11 +815,44 @@ export class TwinDeskCore {
     this.screen.onViewerRtc(json);
   }
 
+  // 远控输入（screen-viewer.js 输入捕获层）：in.* 白名单校验后经主链路发往被控端。
+  // 被控端桌面版 pcscreen.js 订阅 RemoteInput.TYPES 并经 helper 注入 OS 输入（上游 remote-input.js）。
+  remoteInput(json: string): void {
+    const IN_TYPES: string[] = ['in.mm', 'in.md', 'in.mu', 'in.wh', 'in.kd', 'in.ku', 'in.tc'];
+    let t: string = '';
+    try {
+      const o = JSON.parse(json) as Record<string, Object>;
+      const tv = o['t'];
+      t = (typeof tv === 'string') ? (tv as string) : '';
+    } catch (e) {
+      return;
+    }
+    if (IN_TYPES.indexOf(t) < 0) return;
+    const o2 = JSON.parse(json) as Record<string, Object>;
+    this.link.sendBusiness(o2);
+  }
+
   // api.phoneScreen(open)（#22 手机镜像触发）：本机作为手机侧主动发 phone.mirror {open}，
   // 请 GT37 开/关镜像窗口（上游 PhoneInfo.kt:439；GT37 端 phoneview.js:69-72）。
   // 与桌面版「Show Phone Screen」按钮语义对应，但走手机→对端的消息而非本机 IPC。
   phoneScreen(open: boolean): void {
     this.phone.sendOpen(open === true);
+  }
+
+  // #52 共享屏幕页页内设置：渲染层 macshare-stub setPcScreen(partial) 序列化传入，
+  // 合并进 pcScreenCfg 并关联 phone.mirror 管线（编码器上限见 PhoneShare.startPipeline）。
+  // 持久化由渲染层 localStorage 承担（启动时恢复并回桥 tdPcScreenCfg）。
+  setPcScreenCfg(json: string): void {
+    let partial: Record<string, Object> = {};
+    try {
+      partial = JSON.parse(json) as Record<string, Object>;
+    } catch (e) {
+      return;
+    }
+    for (const k of Object.keys(partial)) {
+      this.pcScreenCfg[k] = partial[k];
+    }
+    this.phone.cfg = this.pcScreenCfg;
   }
 
   // 调试触发（tdAction=mirrorKill）：破坏镜像 key 制造 403，真机验证自愈路径。
@@ -693,7 +966,19 @@ export class TwinDeskCore {
     out['stream'] = this.screen.view();
     // 文件节（#37-P2）：{received:[{name,size,path,at,ok}], active:[{name,size,got}], dir, offers, chunks}
     // 手机界面「文件」页据此渲染在收进度与已收列表；协议出处 shared/protocol.js:161-167 + android/Files.kt:263-440。
-    out['files'] = this.files.view();
+    // #51：渲染层文件共享标签还读 s.files 的**设置键**（dropToMac/acceptFromMac/mountMac/shareOn/
+    // shortcuts/edgeDrag/plain/clipReceived，ui-files.js:16/35/40/44/76/83/86/88），原 view() 只有
+    // 运行时键 → 开关回显全 undefined（「打不开」同类）。此处设置键在前、运行时 view() 覆盖同名
+    // （incoming/drag/smb/clip 以运行时为准），整节齐备。
+    const filesView: Record<string, Object> = this.files.view();
+    const filesMerged: Record<string, Object> = JSON.parse('{}') as Record<string, Object>;
+    for (const fk of Object.keys(this.webFiles)) {
+      filesMerged[fk] = this.webFiles[fk];
+    }
+    for (const vk of Object.keys(filesView)) {
+      filesMerged[vk] = filesView[vk];
+    }
+    out['files'] = filesMerged;
     const discRec: Record<string, Object> = {
       'on': this.discoveryIsOn(),
       'error': this.discoveryError(),
@@ -716,6 +1001,29 @@ export class TwinDeskCore {
     } else {
       out['peer'] = null;
     }
+    // #52 共享屏幕页主开关/目标行回显：本形态下「共享本机屏幕」== phone.mirror 管线。
+    // mode 为权威值（开=mirror）；targets 单行镜像对端；vdd 未装 → Extend 灰（形态限制，如实）。
+    const pmView: Record<string, Object> = this.phone.view();
+    const mirrorOn: boolean = pmView['want'] === true;
+    const pcv: Record<string, Object> = {};
+    for (const pk of Object.keys(this.pcScreenCfg)) {
+      pcv[pk] = this.pcScreenCfg[pk];
+    }
+    pcv['mode'] = mirrorOn ? 'mirror' : 'off';
+    const peerNow: Object | null | undefined = out['peer'];
+    const trow: Record<string, Object> = {
+      'id': peerNow ? (peerNow as Record<string, Object>)['id'] : '',
+      'name': peerNow ? (peerNow as Record<string, Object>)['name'] : '',
+      'mode': 'mirror', 'monitor': '', 'busy': false, 'error': '',
+    };
+    const tlist: Object[] = [];
+    if (mirrorOn) { tlist.push(trow); }
+    pcv['targets'] = tlist;
+    const mrow: Record<string, Object> = { 'id': this.device.id, 'label': this.device.name + ' (main)', 'primary': true };
+    pcv['monitors'] = [mrow];
+    const vddRec: Record<string, Object> = { 'checked': true, 'installed': false };
+    pcv['vdd'] = vddRec;
+    out['pcScreen'] = pcv;
     // #25 M2：配对进行中取管理器的 pairLink（多链路时配对链路与主链路可能不同；
     // snapshot 的 pairing 恒 null——桩 __tdPushState 是 Object.assign 合并语义，必须显式覆盖）。
     out['pairing'] = this.manager.pairState();
@@ -725,6 +1033,24 @@ export class TwinDeskCore {
     out['session'] = this._selectedSession(out['peers'] as Object[]);
     // #25 M2.5：mesh 设置节（mesh/ui-multi.js:80-84 三开关据此回显；原版 settings.js:76 multi.mesh）。
     out['mesh'] = this.meshOpts;
+    // #50：设置节进状态推送，渲染层开关/滑块据 s.kvm/s.keys/s.net/s.phone 回显（打不开的修复）。
+    // 桩 __tdPushState 是 Object.assign 整节合并，故此处必须给全节而非增量。
+    out['kvm'] = this.webKvm;
+    out['keys'] = this.webKeys;
+    out['net'] = this.webNet;
+    out['phone'] = this.webPhone;
+    // #51：通知/音频节进状态推送（ui-notifs.js 读 s.notifs.*，ui-audio.js 读 s.audio.*）。
+    out['notifs'] = this.webNotifs;
+    out['audio'] = this.webAudio;
+    // #50：kvmState 运行时节——渲染层 ui-kit cursorLock/inputStatus 读 s.kvmState.locked/mode/linked
+    // （光标锁定开关的回显源）。KvmInput.view() 给运行时状态；本地锁定意图（setKvm {locked}）
+    // 覆盖 locked 使开关回显跟随；helper 兜底（桩原节仅 {helper:''}，整节替换需补齐）。
+    const kvState: Record<string, Object> = this.kvm.view();
+    kvState['helper'] = '';
+    if (this.webKvm['locked'] !== undefined) {
+      kvState['locked'] = this.webKvm['locked'];
+    }
+    out['kvmState'] = kvState;
     // #25 M2.5：最小 layout 节——KVM 显示器图属 M3 范围，monitors 暂为空数组（如实不造坐标）；
     // 提供 skip（跳过未连接开关经 ui-monitor-map drawLayout 回显）与 arranged=false（隐藏「重新排列」），
     // 使 mesh/ui-multi.js drawLayout 不早退、设置页 Layout 卡片正常渲染。

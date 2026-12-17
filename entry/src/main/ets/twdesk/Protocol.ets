@@ -131,13 +131,52 @@ export class MsgType {
   //   {t:'phone.in', a:'m', x, y}          移动（PC 侧 30ms 节流）
   //   {t:'phone.in', a:'d'|'u', x, y}     左键按下/释放（仅左键，actionButton===1）
   //   {t:'phone.in', a:'s', x, y, h, v}   滚动（wheel steps，+ = 上/左）
-  //   {t:'phone.in', a:'k', d:0|1, k, m}  按键（Android keycode；映射未实现，见 RemoteInput.ets）
+  //   {t:'phone.in', a:'k', d:0|1, k, m}  按键（Android keycode；映射见 KeyCodes.ets）
   //   {t:'phone.in', a:'z', ...}           捏合（未实现，仅记日志）
   // 坐标空间 = 本机 PhoneShare.sendState 上报的 sw/sh（display.width/height，vp）。
   // 上游语义：手机侧自己应用这些输入（phoneinput.js:4-5 "TwinDesk on the phone applies
   // it itself"）；鸿蒙版无安卓 Accessibility，用 OH_Input 注入对应（td_input.cpp）。
   static readonly PHONE_IN: string = 'phone.in';
+  // 手机输入声明族（#48 M3 路径 A 激活）。protocol.js:260-262：
+  //   phone.input     phone→computer {on, via?:'adb'|'phone'}：本机能自行应用 phone.in
+  //                   （桌面 PhoneBridge.phoneInput 收到 on:true 才置位，phone-bridge.js:91-93）；
+  //   phone.input.ask computer→phone：桌面请求本机打开上述声明（phone-bridge.js:739）；
+  //   phone.input.via computer→phone {via}：输入方式选择在桌面侧变了（phone-bridge.js:643）。
+  // phone.pointer（protocol.js:257）：computer→phone {on, x?, y?}——桌面上方驱动本机的
+  // 指针位置（安卓侧用它画虚拟指针；鸿蒙版无虚拟指针渲染，RemoteInput.onPointer 直接注入
+  // 真实指针，偏差如实记录）。
+  static readonly PHONE_INPUT: string = 'phone.input';
+  static readonly PHONE_INPUT_ASK: string = 'phone.input.ask';
+  static readonly PHONE_INPUT_VIA: string = 'phone.input.via';
+  static readonly PHONE_POINTER: string = 'phone.pointer';
+  // ===== #48 M3 KVM（鼠标键盘跨边缘共享）。类型字符串出处 = twindesk-src/shared/
+  // protocol.js:113-143（KVM_LAYOUT…K_GESTURE 逐项核对）；语义出处 = windows/mesh/kvm.js
+  // （_onTake :917 / kvm.release :104 / _inject :1025 / _linkLost :1180）。
+  static readonly KVM_LAYOUT: string = 'kvm.layout';
+  static readonly KVM_TAKE: string = 'kvm.take';
+  static readonly KVM_ACCEPT: string = 'kvm.accept';
+  static readonly KVM_REFUSE: string = 'kvm.refuse';
+  static readonly KVM_RELEASE: string = 'kvm.release';
+  static readonly KVM_HOME: string = 'kvm.home';
+  static readonly KVM_LINK: string = 'kvm.link';
+  static readonly KVM_LOCK: string = 'kvm.lock';
+  static readonly KVM_DISPLAYS: string = 'kvm.displays';
+  static readonly KVM_IDENTIFY: string = 'kvm.identify';
+  static readonly KVM_CAPS: string = 'kvm.caps';
+  static readonly KVM_NEXT: string = 'kvm.next';
+  static readonly K_MOVE: string = 'k.mm';
+  static readonly K_CROSSING_MODIFIERS: string = 'k.mod';
+  static readonly K_DOWN: string = 'k.md';
+  static readonly K_UP: string = 'k.mu';
+  static readonly K_WHEEL: string = 'k.wh';
+  static readonly K_KEY_DOWN: string = 'k.kd';
+  static readonly K_KEY_UP: string = 'k.ku';
+  static readonly K_GESTURE: string = 'k.ge';
 }
+
+// ===== kvm.refuse 的 why（protocol.js:468 REFUSE）=====
+export const TD_REFUSE_NOT_ALLOWED: string = 'not_allowed';
+export const TD_REFUSE_BUSY: string = 'busy';
 
 // ===== hex / bytes / UTF-8 助手 =====
 

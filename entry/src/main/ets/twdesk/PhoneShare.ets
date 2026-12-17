@@ -31,6 +31,9 @@ export type TdSendFn = (msg: Record<string, Object>) => boolean;
 export type TdEndpointFn = () => TdPairing | null;
 
 export class PhoneShare {
+  // #52 共享屏幕页页内设置（maxHeight/mbps/fps）：TwinDeskCore.setPcScreenCfg 写入，
+  // startPipeline 以它与 viewer 请求取 min 作上限（0/缺省=不设上限）。
+  cfg: Record<string, Object> = {};
   private sendFn: TdSendFn | null = null;
   // #30 修复：最近一次 phone.mirror.want 所在链路的回发函数（state 必须回在原链路上）。
   private stateSend: TdSendFn | null = null;
@@ -153,7 +156,7 @@ export class PhoneShare {
       'charging': charging,
       'colors': [] as Object[],
       'display': { 'w': dw, 'h': dh, 'rot': 0, 'dpi': dpi } as Record<string, number>,
-      'app': '3.3.3-hmos', // 与 AppScope versionName 同步（移植版版本体系跟随上游）
+      'app': '3.3.5-hmos', // 与 AppScope versionName 同步（移植版版本体系跟随上游）
       'caps': ['mirror.native'] as string[],
     };
     const ok: boolean = send(msg);
@@ -221,6 +224,18 @@ export class PhoneShare {
   // ---- #30 视频管线 ----
 
   private startPipeline(key: string, maxSize: number, bitrate: number, fps: number): void {
+    // #52：共享屏幕页页内设置作上限（maxHeight/mbps/fps）：与 viewer 请求取 min；0/缺省=不设上限。
+    const cfg: Record<string, Object> = this.cfg;
+    const capMax: number = Number(cfg['maxHeight']) || 0;
+    const capMbps: number = Number(cfg['mbps']) || 0;
+    const capFps: number = Number(cfg['fps']) || 0;
+    if (capMax > 0 && (maxSize <= 0 || maxSize > capMax)) { maxSize = capMax; }
+    // 单位对齐：页内 mbps 设置是 Mbps，want 的 bitrate 是 bps（实撞 8000000=8Mbps）→ 换算后比较。
+    if (capMbps > 0 && (bitrate <= 0 || bitrate > capMbps * 1000000)) { bitrate = capMbps * 1000000; }
+    if (capFps > 0 && (fps <= 0 || fps > capFps)) { fps = capFps; }
+    if (capMax > 0 || capMbps > 0 || capFps > 0) {
+      hilog.info(DOMAIN, TAG, `[mirror] 页内设置上限生效: maxSize=${maxSize} bitrate=${bitrate} fps=${fps}`);
+    }
     if (this.pipelineRunning) {
       if (key && key !== this.mirrorKey) {
         hilog.warn(DOMAIN, TAG, '[mirror] want key 变化但管线已在跑：先停再起');
