@@ -139,9 +139,11 @@ class LayoutSync {
         phonesChanged = true;
       }
     }
+    // An empty list (screen off, displays not arrived yet) keeps the last known displays: falling back
+    // to a default size moved the device on the map (#472). Nothing changed then, nothing to save or tell.
+    if (!list.length && !phonesChanged) return;
     if (!phonesChanged && JSON.stringify(this.displays[id] || []) === JSON.stringify(list)) return;
     if (list.length) this.displays[id] = list;
-    else delete this.displays[id];
     if (this.displaysStorage) this.displaysStorage.set({ ...this.displays });
     this.onChange();
   }
@@ -337,6 +339,23 @@ class LayoutSync {
     if (typeof id !== 'string' || !id || !this.layout.cells[id]) return false;
     const base = L.view(this.layout, [...this._known(), id]);
     this._commit(L.keepUnknown(L.remove(base, id, this.selfId), this.layout, [...this._known(), id]));
+    return true;
+  }
+
+  // Local API › POST /v1/layout: several cells at once (shared/layout-api.js).
+  setCells(cellsMap) {
+    const r = L.setCells(this.view(), cellsMap, this.selfId);
+    if (!r.ok) return { ok: false, error: r.error };
+    this._commit(L.keepUnknown(r.layout, this.layout, this._known()));
+    return { ok: true };
+  }
+
+  // multi.json edited outside TwinDesk (shared/multi-layout-watch.js): mesh sync when newer.
+  importIfNewer(incoming) {
+    const next = accept(incoming);
+    if (!next || !L.newer(next, this.layout)) return false;
+    this._adopt(next);
+    this._publish();
     return true;
   }
 

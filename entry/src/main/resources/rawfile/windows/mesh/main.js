@@ -14,6 +14,7 @@ const os = require('os');
 const path = require('path');
 const P = require('../../shared/protocol.js');
 const { createPhoneBatteryWatch, showDesktopNotification } = require('../../shared/battery-alerts.js');
+const { createDisconnectWatch, showDisconnectNotification } = require('../../shared/disconnect-alerts.js');
 const { receivedDir } = require('../../shared/received.js'); // General › Received files
 const CL = require('../../shared/cursorlock.js');
 const trayMenu = require('../../shared/traymenu.js');
@@ -155,6 +156,11 @@ const batteryAlerts = createPhoneBatteryWatch({
   getEnabled: () => settings?.notifs?.batteryAlerts === true,
   notify: (alert) => showDesktopNotification(alert, { Notification, t, onClick: () => { if (!quitting) showMain(); } }),
 });
+// Notifications › Disconnect alerts (shared/disconnect-alerts.js): a phone that drops and stays away.
+const disconnectAlerts = createDisconnectWatch({
+  getEnabled: () => settings?.notifs?.disconnectAlerts === true,
+  notify: (alert) => showDisconnectNotification(alert, { Notification, t, onClick: () => { if (!quitting) showMain(); } }),
+});
 let awake = null; // shared/keepawake.js
 let device = null;
 let drive = null; // File Sharing › TwinDesk Drive (shared/drive-host.js createMesh), only once it's on
@@ -201,6 +207,8 @@ let sshd = null;
 let kvm = null;
 let dbg = null; // Debug (shared/debug-start.js): this computer's tools and the mesh's
 let localApi = null; // General › Local API (shared/localapi.js), with Debug's calls
+let meshLayoutApi = null; // GET/POST /v1/layout (shared/mesh-layout-api.js)
+let layoutWatch = null; // multi.json hot-reload (shared/multi-layout-watch.js)
 let fileShelf = null; // File Shelf: its windows (shared/file-shelf.js FileShelves), made when first opened
 let taskAlerts = null; // Local API › task alerts (shared/task-alerts.js); its server attaches when it is up
 let lockKey = null; // the cursor lock key at home (shared/cursorlock.js)
@@ -212,6 +220,11 @@ let deck = null; // the Deck (shared/deck.js): each phone's (and web device's) b
 let iosSign = null; // shared/iossign.js: TwinDesk iPhone, one iPhone at a time, as in the one-to-one app (shared/perphone.js anyPhone)
 let modulesAtStart = []; // General › Modules: the ones off at start aren't loaded (fixed for this run)
 let nowPlaying = null; // what plays on each phone, for the Overview's media controls (shared/perphone.js)
+// Audio › Media icon in the tray (shared/mediatray.js): Play/Pause for what plays on the active phone.
+const mediaTray = require('../../shared/mediatray.js').createMediaTray({
+  electron: { Tray, Menu, nativeImage, nativeTheme }, nowPlaying: () => nowPlaying, t,
+  getEnabled: () => !!(settings && settings.audio && settings.audio.mediaTray && settings.audio.phoneMedia !== false),
+});
 let btAudio = null; // the phone's sound here over Bluetooth (shared/btaudio.js), for the first phone
 let phone = null; // A phone as the peer: phone.js (its .bridge: phone-bridge.js)
 let phonePhoto = null; // Camera › Take a photo / Scan document (shared/phonephoto.js), made in startPhone
@@ -326,7 +339,7 @@ function start() {
     send: (to, m) => hub.bus.send(to, m), save: saveSettings,
   });
   hub.consent = consent; // sound and the pointer read each device's own pair from the hub (shared/sound-mesh.js, kvm.js)
-  clip = new Clip({ bus: hub.bus, mesh, consent, getSettings: () => settings.clipboard, onChange: pushState, session: (id) => hub.sessions.get(id), popup: (kind, text) => hud && hud.show(kind, text) });
+  clip = new Clip({ bus: hub.bus, mesh, consent, getSettings: () => settings.clipboard, onChange: pushState, session: (id) => hub.sessions.get(id), popup: (kind, text) => hud && hud.show(kind, text), frontExe: async () => { const r = helper && helper.running !== false ? await helper.request('frontActivity', {}, 1500).catch(() => null) : null; return r && typeof r.exe === 'string' ? path.basename(r.exe) : ''; } });
   // Monitor 2: the selected device's screen, but while its window is open it stays with the device it shows
   // (#256: the pointer's next crossing moved the selection, and the picture with it). hub.sticky.
   const screenLink = hub.sticky(() => !!(screen && screen.win && !screen.win.isDestroyed() && screen.win.isVisible()), { remember: ['screen.state'] }); // whether that device shares its screen
@@ -461,11 +474,12 @@ function start() {
   if (migrateKvm(settings, hub.peers().map((p) => p.id))) saveSettings();
   // The shared layout: one map of the paired devices for the whole mesh (its own pool, docs/mesh.md).
   // The layout is drawn for the paired devices; a forgotten one leaves it.
+  let noteLayoutWrite = () => {};
   layoutSync = new LayoutSync({
     bus: hub.bus,
     mesh,
     selfId: device.id,
-    storage: { get: () => settings.layout, set: (l) => { settings.layout = l; saveSettings(); } },
+    storage: { get: () => settings.layout, set: (l) => { settings.layout = l; noteLayoutWrite(); saveSettings(); } },
     knownIds: () => hub.peers({ indirect: true }).map((p) => p.id), // with those known through a peer: one map everywhere
     canDrive: (pid) => { const s = hub.sessions.get(pid); return !!s && s.connected; }, // the Multi-device tab's reach
     // A phone known through another device (a peer's, or an iPhone on a Mac's cable) is one too.
@@ -483,6 +497,14 @@ function start() {
     legacyEdges: () => settings.kvm.edges, // settings from before the layout: once
     onChange: () => { if (kvm) kvm.layoutChanged(); pushState(); },
   });
+  layoutWatch = require('../../shared/multi-layout-watch.js').watchMultiLayout({
+    filePath: store.filePath('multi.json'),
+    readLayout: () => (store.read('multi.json', {}) || {}).layout,
+    layoutSync,
+    onApplied: () => pushState(),
+  });
+  noteLayoutWrite = () => layoutWatch.noteWrite();
+  layoutWatch.start();
   for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) require('electron').screen.on(ev, () => layoutSync.displaysChanged());
   kvm = new Kvm({ hub, layoutSync, helper, clip, fileDrop, fileRecv, dragRecv, settings, save: saveSettings, onChange: onKvmChange });
   const shadow = new MeshShadow({ hub, kvm: () => kvm, sound: () => sound, mic: () => mic, settings: () => settings }).start(); // the graph beside today's routing, logs only (docs/mesh-graph.md, step 1)
@@ -721,11 +743,11 @@ function start() {
     show: () => goTab('files'),
     open: (f) => require('electron').shell.openPath(f),
   });
-  const ipc = setupIpc({ showFileShelf, batteryAlerts, virtualDisplayId, iosScreen: (pid) => { const k = hub.mesh.known().find((x) => x.id === pid); return !!(phone && phone.first.views.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone'))); }, dbg: () => dbg, loadDrive,
+  const ipc = setupIpc({ showFileShelf, batteryAlerts, disconnectAlerts, virtualDisplayId, iosScreen: (pid) => { const k = hub.mesh.known().find((x) => x.id === pid); return !!(phone && phone.first.views.openCable(pid, (k && k.name) || (k && k.os === P.OS.ANDROID ? 'Phone' : 'iPhone'))); }, dbg: () => dbg, loadDrive,
     takePhoto: () => !!phonePhoto && phonePhoto.take(),
     scanDocument: () => !!phonePhoto && phonePhoto.scan(), getDrive: () => drive, folders: () => folders, history: (r) => historyKeeper && historyKeeper.act(r), get fileRecv() { return fileRecv; }, clearFiles: () => { fileDrop.last = null; if (fileDrop && fileDrop.sent) fileDrop.sent.length = 0; if (fileRecv) { fileRecv.last = null; if (fileRecv.clearRecent) fileRecv.clearRecent(); } if (kvm && kvm.dragRecv) kvm.dragRecv.last = null; pushState(); }, // Files › Recent › Clear: only the list
     devctl: () => devctl, chats: () => chats, consent: () => consent, edges: () => edges, pairSync: () => pairSync, termNames: () => termNames, mgr: () => mgr, padShare: () => padShare, ownSound: () => ownSound, unlocker: () => unlocker, viewers: () => viewers, qrPair: qrPairView, adbQr: adbQrDo, explorer: () => explorer, hub, link, discovery, screen, clip, kvm, layoutSync, terminal, sshd, fileDrop, smb, apps, sound, pcScreen, pcApps, peerApps, vdd, notifs, fileClip, wake, updates, settings, save: saveSettings, push: pushState, buildState,
-    get phone() { return phone; }, get phoneViews() { return phone ? phone.views : null; }, get camShare() { return camShare; }, iosSign: () => iosSign, deck: () => loadDeck(), get phoneRemote() { return phoneRemote && phoneRemote.loaded ? phoneRemote : null; }, loadRemote, get rezume() { return rezume; }, loadReZume, rezumeWith: (id) => rzSolo && rzSolo.choose(id), get vcam() { return vcam; }, setCamera, setCameraFrom, get phoneDrive() { return phoneDrive; }, get nowPlaying() { return nowPlaying; }, get btAudio() { return btAudio; }, loadNowPlaying: () => nowPlaying, loadBtAudio, connectPhoneDev, cancelPhoneInvite, phoneHub: loadHub, loadMic,
+    get phone() { return phone; }, get phoneViews() { return phone ? phone.views : null; }, get camShare() { return camShare; }, iosSign: () => iosSign, deck: () => loadDeck(), get phoneRemote() { return phoneRemote && phoneRemote.loaded ? phoneRemote : null; }, loadRemote, get rezume() { return rezume; }, loadReZume, rezumeWith: (id) => rzSolo && rzSolo.choose(id), get vcam() { return vcam; }, setCamera, setCameraFrom, get phoneDrive() { return phoneDrive; }, get nowPlaying() { return nowPlaying; }, mediaTray, get btAudio() { return btAudio; }, loadNowPlaying: () => nowPlaying, loadBtAudio, connectPhoneDev, cancelPhoneInvite, phoneHub: loadHub, loadMic,
     get proximityLock() { return proximityLock; },
     get net() { return net; }, applyNet, joinHotspot, applyMesh: () => autoJoin && autoJoin.schedule(),
     checkFirewall, fixFirewall, setStartup, onApp: () => { updateTray(); applyLocalApi(); if (awake) awake.update(); }, onLanguage: changeLanguage, onLook: () => Look.applyTheme(nativeTheme, settings.ui.theme) });
@@ -748,6 +770,21 @@ function start() {
   }
   // The whole mesh's two-way switches, every device telling the others (shared/mesh-edges.js): the
   // Multi-device tab's matrix. The features whose pair each device's features read (shared/consent.js).
+  meshLayoutApi = require('../../shared/mesh-layout-api.js').createMeshLayoutApi({
+    layoutSync: () => layoutSync,
+    consent: () => consent,
+    hub,
+    syncAction: (f, dir, on) => { const p = PAIR_FEATURES[f] && PAIR_FEATURES[f][dir]; if (p) ipc.set(p[0], { [p[1]]: on }); },
+    selfId: device.id,
+    knownIds: () => [device.id, ...hub.peers({ indirect: true }).map((p) => p.id)],
+  });
+  if (localApi) localApi.actions.layout = meshLayoutApi;
+  if (localApi) localApi.actions.control = require('../../shared/mesh-control-api.js').createMeshControlApi({
+    hub, consent: () => consent, features: PAIR_FEATURES, settings: () => settings,
+    syncAction: (f, dir, on) => { const p = PAIR_FEATURES[f] && PAIR_FEATURES[f][dir]; if (p) ipc.set(p[0], { [p[1]]: on }); },
+    setAudio: (partial) => ipc.set('audio', partial), reapplyAudio: () => sound && sound.apply(),
+    kvm: () => kvm, selfId: device.id, knownIds: () => [device.id, ...hub.peers({ indirect: true }).map((p) => p.id)],
+  });
   edges = require('../../shared/mesh-edges.js').meshEdges({
     bus: hub.bus, mesh, selfId: device.id, consent,
     features: ['clipboard', 'notifs', 'audio', 'files', 'cursor', 'terminal', 'apps'].map((key) => ({ key, dirs: { out: !!PAIR_FEATURES[key].out, in: !!PAIR_FEATURES[key].in } })),
@@ -822,8 +859,8 @@ async function startHost() {
     hostServer = server;
     const livePhone = (ctx) => !quitting && ctx && ctx.authed !== false && ctx.released !== true
       && P.isPhoneOs(ctx.os) && server.clients.get(ctx.deviceId) === ctx && hub.sessions.get(ctx.deviceId)?.ctx === ctx;
-    server.on('client', (ctx) => { if (livePhone(ctx)) batteryAlerts.begin(ctx); });
-    server.on('closed', (ctx) => { if (ctx && P.isPhoneOs(ctx.os)) batteryAlerts.end(ctx); });
+    server.on('client', (ctx) => { if (livePhone(ctx)) { batteryAlerts.begin(ctx); disconnectAlerts.begin(ctx); } });
+    server.on('closed', (ctx) => { if (ctx && P.isPhoneOs(ctx.os)) { batteryAlerts.end(ctx); if (!quitting) disconnectAlerts.end(ctx); } });
     server.on('client', (ctx) => { if (ctx && ctx.os === P.OS.IOS) { iosCtxs.add(ctx); tellBleHost(ctx); } });
     server.on('closed', (ctx) => iosCtxs.delete(ctx));
     pairedIds = () => pairing.list().map((p) => p.id);
@@ -879,7 +916,7 @@ function startPhone(server, pairing) {
   // What plays on each phone (one shared/nowplaying.js per phone while Audio › Media controls is on),
   // and on this computer for each phone's Media page (shared/pcnow.js).
   nowPlaying = require('../../shared/perphone.js').phoneMedia({
-    NowPlaying: require('../../shared/nowplaying.js').NowPlaying, cfg: () => settings.audio, onChange: pushState, phones: () => phone,
+    NowPlaying: require('../../shared/nowplaying.js').NowPlaying, cfg: () => settings.audio, onChange: () => { pushState(); mediaTray.update(); }, phones: () => phone,
   });
   // Each phone's Remote page drives this computer (shared/phone-remote.js, one per phone), made once
   // Remote or Keyboard's voice typing is on; the Remote page shows the active phone's.
@@ -897,6 +934,7 @@ function startPhone(server, pairing) {
     near: { list: () => (bleHost ? bleHost.list() : []), invite: (devId) => bleHost && bleHost.invite(devId) }, // iPhones linked over Bluetooth
     usbSerials: () => (iosNet ? iosNet.view.devices.filter((x) => x.app).map((x) => x.serial) : []),
     onChange: pushState,
+    t, open: () => goTab('iossign'), // TwinDesk expired on the device: its notification opens this page
   });
   const { PcNow } = require('../../shared/pcnow.js');
   phone = new PhoneSet({
@@ -1459,6 +1497,7 @@ function applyShelfWatch() {
 }
 
 function pushState() {
+  mediaTray.update(); // the active phone may have changed (cheap when nothing did)
   if (pushQueued) return;
   pushQueued = true;
   setImmediate(() => {
@@ -1768,11 +1807,17 @@ async function fixFirewall() {
 
 // In development the login item starts electron.exe with this app's folder.
 const loginItem = () => ({ path: Store.launcher(), args: app.isPackaged ? ['--hidden'] : [app.getAppPath(), '--hidden'] });
+// Electron's getLoginItemSettings leaves a registry handle open (Explorer\StartupApproved\Run) at
+// every call, and the state is built many times a second in a session: 70,000 handles after a few
+// days (#445). Read once, again when it's set, and when the window opens (Task Manager can turn it off).
+let startupSeen = null;
 function getStartup() {
-  return app.getLoginItemSettings(loginItem()).openAtLogin;
+  if (startupSeen === null) startupSeen = !!app.getLoginItemSettings(loginItem()).openAtLogin;
+  return startupSeen;
 }
 function setStartup(on) {
   app.setLoginItemSettings({ openAtLogin: !!on, ...loginItem() });
+  startupSeen = null;
   pushState();
 }
 
@@ -1796,6 +1841,7 @@ function statusLine(s) {
 // ---- windows and tray ----
 
 function createMainWindow() {
+  startupSeen = null; // General › Start at login as it is now (getStartup)
   const b = settings.windows.main || {};
   mainWin = new BrowserWindow({
     width: b.width || 900,
@@ -2094,6 +2140,8 @@ app.on('before-quit', () => {
   require('../syscapture').shutdown(); // a speaker mute it made, given back
   if (web) web.shutdown();
   batteryAlerts.reset();
+  disconnectAlerts.reset();
+  mediaTray.destroy();
   if (mic) mic.shutdown();
   quitting = true;
   saveBounds();

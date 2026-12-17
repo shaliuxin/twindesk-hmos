@@ -13,15 +13,17 @@
   if (!language) {
     try {
       var sys = String(navigator.language || '').replace(/_/g, '-').toLowerCase();
-      if (/^(zh|zh-cn|zh-sg|zh-hans(?:-[a-z]+)?)$/.test(sys)) language = 'zh-CN';
+      if (/^zh-(?:hant|tw|hk|mo)(?:-|$)/.test(sys)) language = 'zh-TW';
+      else if (/^(zh|zh-cn|zh-sg|zh-hans(?:-[a-z]+)?)$/.test(sys)) language = 'zh-CN';
       else if (/^ru(-|$)/.test(sys)) language = 'ru';
       else if (/^tr(-|$)/.test(sys)) language = 'tr';
       else if (/^de(-|$)/.test(sys)) language = 'de';
       else if (/^es(-|$)/.test(sys)) language = 'es';
+      else if (/^(?:he|iw)(-|$)/.test(sys)) language = 'he';
       else if (/^pt(-|$)/.test(sys)) language = 'pt-BR';
     } catch (_) {}
   }
-  if (['zh-CN', 'ru', 'tr', 'pt-BR', 'de', 'es'].indexOf(language) < 0) return;
+  if (['zh-CN', 'zh-TW', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he'].indexOf(language) < 0) return;
   var src = document.currentScript.src.replace(/pick\.js([?#].*)?$/, language + '.js');
   document.write('<script src="' + src + '"></' + 'script>');
 })();

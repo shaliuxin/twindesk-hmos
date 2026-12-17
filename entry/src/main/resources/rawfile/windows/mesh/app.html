@@ -4,7 +4,12 @@
 <head>
   <meta charset="utf-8">
   <base href="../"><!-- multi-device: this page is windows/mesh/app.html; everything else loads from windows/ -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:">
+  <!-- 移植适配：style-src 必须放行 'unsafe-inline'——screen-viewer.js ensureHost() 用
+       document.createElement('style') 注入 #td-screen 覆盖层样式（position:fixed;inset:0;
+       z-index:9999）。CSP style-src 仅 'self' 时内联 <style> 被拦截，覆盖层退化为静态文档流
+       块盒，恰好盖住主控制区（主开关/「显示」按钮）导致点击全部落空。
+       对照 windows/app.html:7（单设备入口）其 style-src 含 'unsafe-inline'，故单设备模式正常。 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:">
   <title>TwinDesk</title>
   <link rel="stylesheet" href="mesh/app.css">
   <link rel="stylesheet" href="mesh/app-pages.css">
@@ -66,6 +71,10 @@
   <script src="../shared/i18n.js"></script>
   <script src="i18n.js"></script>
   <script src="../shared/protocol.js"></script>
+  <!-- 移植适配（#14 收屏）：mesh 模式同样加载 screen-viewer.js（base href="../" → 解析到 windows/）。
+       必须在 protocol.js 之后（读 window.MacShareProtocol.T），否则 window.__tdScreen 不创建、
+       __tdPushScreen 静默空转、收屏画面不弹出。 -->
+  <script src="screen-viewer.js"></script>
   <script src="ui-kit.js"></script>
   <script src="../shared/ui-kinds.js"></script>
   <script src="../shared/modules.js"></script>

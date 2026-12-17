@@ -3,7 +3,34 @@
 // 仅原生功能(KVM/收屏/ADB/截屏等)为空操作；界面 1:1 渲染不受影响。
 (function () {
   "use strict";
-  var STATE = {"rev":12,"kvm":{"jumps":{},"mouse":false,"keyboard":false,"driveOther":true,"beDriven":true,"resistancePx":120,"crossingModifier":"","stayFullscreen":false,"portalsOn":false,"portalsByPeer":{},"pcSide":null,"along":null,"speed":1,"reverseScroll":false,"linked":true,"linkedBy":{},"gestures":true,"shakeHome":false,"syncPads":false,"ble":true,"hotkeySwitch":false},"keys":{"swapCtrlCmd":true,"hotkey":"AltRight","lockKeys":"Scrolllock","emergencyKeys":"Control+Alt+Command+Escape","modMap":{"on":false,"keys":{}}},"app":{"hud":true,"keepAwake":true,"keepAwakeAlways":false,"inputProtocol":"udp","keepPinging":false,"proximityLock":false,"localApi":false,"lockTogether":false},"updates":{},"clipboard":{"enabled":true,"send":true,"receive":true,"images":false,"mode":"instant","skipConcealed":true,"maxKB":256,"historySize":20,"queue":true,"queueLatest":false,"history":[]},"monitor":{"volume":1,"mute":false,"pacing":"fast","framegen":false},"remote":{"allow":false,"pad":false,"padKind":"xbox"},"web":{"cfg":{"on":false,"port":47870,"screen":true,"control":true,"camera":true,"mic":true,"pad":false,"airplay":false,"airplayMusic":true,"airplaySound":true,"airplayFull":false},"devices":[]},"rezume":{"on":false,"send":true,"receive":true,"web":true,"docs":true,"apps":true,"mirror":true,"push":true,"notify":false,"taskbar":true,"tray":true,"tab":true,"video":true,"windows":false,"newWindows":true,"newFiles":true,"live":false,"windowApps":{},"fileApps":{},"with":null},"camera":{"on":false},"audio":{"receive":false,"volume":1,"send":false,"muteLocal":false,"routes":{},"sync":false,"ownMode":"system","ownOuts":[],"phoneMedia":false,"phoneBt":false,"micSend":false,"micReceive":false,"micDevice":"","micOut":"","phoneBtDevice":""},"terminal":{"enabled":false,"allowMac":false,"installedKey":"","installedKeys":{},"server":{}},"files":{"dropToMac":false,"shelf":false,"clipReceived":false,"outboxHours":24,"shareOn":false,"shareFolder":"","mountMac":false,"mountFrom":"all","acceptFromMac":false,"edgeDrag":false,"shortcuts":false,"copyKeys":"Control+Alt+C","pasteKeys":"Control+Alt+V","plain":false,"receivedFolder":"","smb":{},"incoming":[],"drag":{},"clip":{}},"notifs":{"send":false,"receive":true,"hideText":false,"batteryAlerts":false,"muted":[],"style":"","look":"card","otpCopy":false,"takeAll":false,"quiet":{"on":false,"from":"22:00","to":"07:00"},"phoneApps":{},"fromApps":{},"history":[],"apps":[]},"pcScreen":{"monitor":"","mbps":30,"maxHeight":1080,"fps":0,"extendSize":"mac","sound":false,"input":true,"codec":"h264","capture":"chromium","remote":true,"virtuals":[],"mode":"off","monitors":[],"extendPx":[1920,1080],"mac":{"accept":false},"vdd":{"checked":true,"installed":true}},"pairSync":{},"drop":{"on":false,"blocked":{}},"fullkvm":{"unlock":false,"unlockAsk":false,"unlockPhones":true,"unlockComputers":false},"unlocker":{"on":false,"keys":{}},"wake":{"peers":{}},"pcApps":{},"phone":{"nearby":[],"assets":0,"settings":{"sound":false,"bitrateMbps":8,"maxSize":0,"wallpaper":true,"input":"adb","inputPicked":false,"mirror":"auto","soundVia":"auto","controls":"top","enterSends":true,"enterAll":false,"uhid":false,"arrowSwipe":false,"hover":true,"direct":false,"lowLatency":false}},"net":{"ble":true,"blePc":false,"bleWifiOff":true,"hotspots":{},"tailscale":true,"bleInput":false,"fallback":false,"relay":{"addr":"","key":""},"radio":"on"},"mount":{"on":false},"drive":{"on":false,"folder":"","devices":"all","folders":[],"declined":[]},"hub":{"calls":false,"messages":false,"media":false,"files":false,"callAudio":true,"btDevices":{},"callPause":false,"shareMount":false,"shareServe":false,"shareFolder":"","tether":false,"phoneNet":false,"connected":false},"macApps":{"on":false},"setup":{"missing":[],"show":false},"ui":{"tab":"overview","overview":{"media":true,"qs":true,"notifs":true,"apps":true,"clipboard":true,"files":true},"chats":false,"language":"en","style":"glass","theme":"system","accent":""},"windows":{},"modules":{"off":[],"was":[]},"deck":null,"deckObs":null,"device":{"id":"local","name":"This PC"},"peer":null,"link":{"state":"idle"},"paired":null,"guests":[],"found":[],"addresses":[],"discovery":{"on":true},"stream":{},"input":"home","kvmState":{"helper":""},"vcam":{},"apps":{"list":[]},"about":{"app":{"name":"TwinDesk","version":"2.5.0"},"pc":{}},"mesh":{},"peers":[]};
+  // #50 诊断桥：渲染层 JS 运行时错误直接转 hilog（tag=twindesk，前缀 JSErr:/JSProm:），
+  // 用于定位白屏/开关回弹类问题。本桩在 app.html 最先加载，监听器先于所有业务脚本注册。
+  try {
+    window.addEventListener('error', function (ev) {
+      try {
+        // ArkWeb 对 rawfile 脚本隐藏 filename/lineno（只报 "Script error."），
+        // 真栈在 ev.error.stack 里，优先记栈。
+        var detail = '';
+        if (ev.error) {
+          detail = String(ev.error.stack || ev.error.message || ev.error);
+        } else {
+          detail = (ev.message || '') + ' @' + (ev.filename || '') + ':' + (ev.lineno || '');
+        }
+        if (window.TDHmos && typeof window.TDHmos.tdhmosDiag === 'function') {
+          window.TDHmos.tdhmosDiag('JSErr: ' + detail.slice(0, 600));
+        }
+      } catch (_) {}
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      try {
+        if (window.TDHmos && typeof window.TDHmos.tdhmosDiag === 'function') {
+          var rs = ev.reason;
+          window.TDHmos.tdhmosDiag('JSProm: ' + String((rs && (rs.stack || rs.message)) || rs || '').slice(0, 600));
+        }
+      } catch (_) {}
+    });
+  } catch (_) {}
+  var STATE = {"rev":12,"kvm":{"jumps":{},"mouse":false,"keyboard":false,"driveOther":true,"beDriven":true,"resistancePx":120,"crossingModifier":"","stayFullscreen":false,"portalsOn":false,"portalsByPeer":{},"pcSide":null,"along":null,"speed":1,"reverseScroll":false,"linked":true,"linkedBy":{},"gestures":true,"shakeHome":false,"syncPads":false,"ble":true,"hotkeySwitch":false},"keys":{"swapCtrlCmd":true,"hotkey":"AltRight","lockKeys":"Scrolllock","emergencyKeys":"Control+Alt+Command+Escape","modMap":{"on":false,"keys":{}}},"app":{"hud":true,"keepAwake":true,"keepAwakeAlways":false,"inputProtocol":"udp","keepPinging":false,"proximityLock":false,"localApi":false,"lockTogether":false},"updates":{},"clipboard":{"enabled":true,"send":true,"receive":true,"images":false,"mode":"instant","skipConcealed":true,"maxKB":256,"historySize":20,"queue":true,"queueLatest":false,"history":[]},"monitor":{"volume":1,"mute":false,"pacing":"fast","framegen":false},"remote":{"allow":false,"pad":false,"padKind":"xbox"},"web":{"cfg":{"on":false,"port":47870,"screen":true,"control":true,"camera":true,"mic":true,"pad":false,"airplay":false,"airplayMusic":true,"airplaySound":true,"airplayFull":false},"devices":[]},"rezume":{"on":false,"send":true,"receive":true,"web":true,"docs":true,"apps":true,"mirror":true,"push":true,"notify":false,"taskbar":true,"tray":true,"tab":true,"video":true,"windows":false,"newWindows":true,"newFiles":true,"live":false,"windowApps":{},"fileApps":{},"with":null},"camera":{"on":false},"audio":{"receive":false,"volume":1,"send":false,"muteLocal":false,"routes":{},"sync":false,"ownMode":"system","ownOuts":[],"phoneMedia":false,"phoneBt":false,"micSend":false,"micReceive":false,"micDevice":"","micOut":"","phoneBtDevice":""},"terminal":{"enabled":false,"allowMac":false,"installedKey":"","installedKeys":{},"server":{}},"files":{"dropToMac":false,"shelf":false,"clipReceived":false,"outboxHours":24,"shareOn":false,"shareFolder":"","mountMac":false,"mountFrom":"all","acceptFromMac":false,"edgeDrag":false,"shortcuts":false,"copyKeys":"Control+Alt+C","pasteKeys":"Control+Alt+V","plain":false,"receivedFolder":"","smb":{},"incoming":[],"drag":{},"clip":{}},"notifs":{"send":false,"receive":true,"hideText":false,"batteryAlerts":false,"muted":[],"style":"","look":"card","otpCopy":false,"takeAll":false,"quiet":{"on":false,"from":"22:00","to":"07:00"},"phoneApps":{},"fromApps":{},"history":[],"apps":[]},"pcScreen":{"monitor":"","mbps":30,"maxHeight":1080,"fps":0,"extendSize":"mac","sound":false,"input":true,"codec":"h264","capture":"chromium","remote":true,"virtuals":[],"mode":"off","monitors":[],"extendPx":[1920,1080],"mac":{"accept":false},"vdd":{"checked":true,"installed":true}},"pairSync":{},"drop":{"on":false,"blocked":{}},"fullkvm":{"unlock":false,"unlockAsk":false,"unlockPhones":true,"unlockComputers":false},"unlocker":{"on":false,"keys":{}},"wake":{"peers":{}},"pcApps":{},"phone":{"nearby":[],"assets":0,"settings":{"sound":false,"bitrateMbps":8,"maxSize":0,"wallpaper":true,"input":"adb","inputPicked":false,"mirror":"auto","soundVia":"auto","controls":"top","enterSends":true,"enterAll":false,"uhid":false,"arrowSwipe":false,"hover":true,"direct":false,"lowLatency":false}},"net":{"ble":true,"blePc":false,"bleWifiOff":true,"hotspots":{},"tailscale":true,"bleInput":false,"fallback":false,"relay":{"addr":"","key":""},"radio":"on"},"mount":{"on":false},"drive":{"on":false,"folder":"","devices":"all","folders":[],"declined":[]},"hub":{"calls":false,"messages":false,"media":false,"files":false,"callAudio":true,"btDevices":{},"callPause":false,"shareMount":false,"shareServe":false,"shareFolder":"","tether":false,"phoneNet":false,"connected":false},"macApps":{"on":false},"setup":{"missing":[],"show":false},"ui":{"tab":"overview","overview":{"media":true,"qs":true,"notifs":true,"apps":true,"clipboard":true,"files":true},"chats":false,"language":"en","style":"glass","theme":"system","accent":""},"windows":{},"modules":{"off":[],"was":[]},"deck":null,"deckObs":null,"device":{"id":"local","name":"This PC"},"peer":null,"link":{"state":"idle"},"paired":null,"guests":[],"found":[],"addresses":[],"discovery":{"on":true},"stream":{},"input":"home","kvmState":{"helper":""},"vcam":{},"apps":{"list":[]},"about":{"app":{"name":"TwinDesk","version":"3.3.5"},"pc":{}},"mesh":{},"peers":[]};
   var clone = function () { return JSON.parse(JSON.stringify(STATE)); };
   var listeners = { state: [], go: [], hub: [], update: [], cam: [] };
   // 主控链路桥接：把渲染层的 api.* 调用路由到 ArkTS（window.TDHmos.td*，javaScriptProxy 注入）。
@@ -62,12 +89,15 @@
     // remoteScreen = screen.control({share, mode})，发 screen.ctl。对象字面量统一序列化 JSON 串传 ArkTS。
     openMonitor: function () { return callNative('tdOpenMonitor', []); },
     remoteScreen: function (arg) { return callNative('tdRemoteScreen', [JSON.stringify(arg || {})]); },
-    setKvm: function () { return Promise.resolve(null); },
+    // #50 设置开关接通：KVM 节（鼠标标签「同步触控板」等）写入 tdSetKvm —— ArkTS 持久化('td_settings')
+    // + buildState 全节回显。序列化 JSON 串传参（与 setMonitor/setClipboard 同口径）。
+    setKvm: function (partial) { return callNative('tdSetKvm', [JSON.stringify(partial || {})]); },
     setPortals: function () { return Promise.resolve(null); },
     setLayout: function () { return Promise.resolve(null); },
     moveKvm: function () { return Promise.resolve(null); },
     identifyDisplays: function () { return Promise.resolve(null); },
-    setKeys: function () { return Promise.resolve(null); },
+    // #50 键盘标签设置节（swapCtrlCmd/hotkey/lockKeys/emergencyKeys）写入 tdSetKeys。
+    setKeys: function (partial) { return callNative('tdSetKeys', [JSON.stringify(partial || {})]); },
     setApp: function () { return Promise.resolve(null); },
     setProximityLock: function () { return Promise.resolve(null); },
     setUpdates: function () { return Promise.resolve(null); },
@@ -103,7 +133,9 @@
     deckSave: function () { return Promise.resolve(null); },
     relaunch: function () { return Promise.resolve(null); },
     setEncoder: function () { return Promise.resolve(null); },
-    setAudio: function () { return Promise.resolve(null); },
+    // #51 音频标签设置节（receive/send/volume/muteLocal 等）写入 tdSetAudio —— ArkTS 持久化('td_settings')
+    // + buildState 全节回显（与 setKvm/setClipboard 同口径，JSON 串传参）。
+    setAudio: function (partial) { return callNative('tdSetAudio', [JSON.stringify(partial || {})]); },
     camera: function () { return Promise.resolve(null); },
     setPads: function () { return Promise.resolve(null); },
     phoneMedia: function () { return Promise.resolve(null); },
@@ -114,7 +146,9 @@
     rezumeDo: function () { return Promise.resolve(null); },
     openTerminal: function () { return Promise.resolve(null); },
     setupSshd: function () { return Promise.resolve(null); },
-    setFiles: function () { return Promise.resolve(null); },
+    // #51 文件共享标签设置节（mountMac/dropToMac/acceptFromMac/shortcuts/edgeDrag/plain/clipReceived 等）
+    // 写入 tdSetFiles —— ArkTS 持久化('td_settings') + buildState 全节回显。
+    setFiles: function (partial) { return callNative('tdSetFiles', [JSON.stringify(partial || {})]); },
     setDrive: function () { return Promise.resolve(null); },
     pickDriveFolder: function () { return Promise.resolve(null); },
     resetDriveFolder: function () { return Promise.resolve(null); },
@@ -128,7 +162,9 @@
     clearFiles: function () { return Promise.resolve(null); },
     showFileShelf: function () { return Promise.resolve(null); },
     revealDrop: function () { return Promise.resolve(null); },
-    setShareOn: function () { return Promise.resolve(null); },
+    // #51 文件共享「共享此设备文件夹」= files.shareOn（原版 ipc.js:328 smb.setShareOn），
+    // 与 setFiles 同节，序列化 JSON 串传 ArkTS。
+    setShareOn: function (on) { return callNative('tdSetFiles', [JSON.stringify({ shareOn: on === true })]); },
     chooseReceivedFolder: function () { return Promise.resolve(null); },
     resetReceivedFolder: function () { return Promise.resolve(null); },
     openReceivedFolder: function () { return Promise.resolve(null); },
@@ -138,11 +174,31 @@
     listApps: function () { return Promise.resolve(null); },
     launchApp: function () { return Promise.resolve(null); },
     pinApp: function () { return Promise.resolve(null); },
-    setPcScreen: function () { return Promise.resolve(null); },
-    setPcScreenMode: function () { return Promise.resolve(null); },
+    // #52 hmos 形态无 pcScreen RTC 共享路径（多显示器/vdd），共享屏幕页的主开关/分段/目标行
+    // 在此映射到本机真实存在的 phone.mirror 管线（#22/#30）：开=发 phone.mirror {open:true}，关=停止。
+    // 页内编码器相关设置（maxHeight/mbps/fps）持久化 localStorage 并经 tdPcScreenCfg 桥给 ArkTS，
+    // PhoneShare.startPipeline 以它与 viewer 请求取 min 作上限（关联页内设置）。
+    setPcScreen: function (partial) {
+      try {
+        var cur = JSON.parse(localStorage.getItem('td.pcScreenCfg') || '{}');
+        var merged = Object.assign(cur, partial || {});
+        localStorage.setItem('td.pcScreenCfg', JSON.stringify(merged));
+      } catch (e) {}
+      return callNative('tdPcScreenCfg', [JSON.stringify(partial || {})]);
+    },
+    setPcScreenMode: function (mode) {
+      var open = !(mode === 'off' || mode === false);
+      // 乐观回显：先翻本地 STATE 的主开关，ArkTS 往返推送后再以权威值校正。
+      try { window.__tdPushState({ pcScreen: Object.assign({}, STATE.pcScreen, { mode: open ? 'mirror' : 'off' }) }); } catch (e) {}
+      return callNative('tdPhoneScreen', [open]);
+    },
+    setPcScreenTarget: function (id, choice) {
+      return api.setPcScreenMode(choice && choice.mode);
+    },
     connectPhone: function () { return Promise.resolve(null); },
     disconnectPhone: function () { return Promise.resolve(null); },
-    setPhone: function () { return Promise.resolve(null); },
+    // #50 手机节（input/inputPicked）写入 tdSetPhone。
+    setPhone: function (partial) { return callNative('tdSetPhone', [JSON.stringify(partial || {})]); },
     setMount: function () { return Promise.resolve(null); },
     phoneMount: function () { return Promise.resolve(null); },
     phoneUnmount: function () { return Promise.resolve(null); },
@@ -169,7 +225,8 @@
     checkFirewall: function () { return Promise.resolve(null); },
     fixFirewall: function () { return Promise.resolve(null); },
     setStartup: function () { return Promise.resolve(null); },
-    setNet: function () { return Promise.resolve(null); },
+    // #50 网络节（bleInput）写入 tdSetNet。
+    setNet: function (partial) { return callNative('tdSetNet', [JSON.stringify(partial || {})]); },
     netCancel: function () { return Promise.resolve(null); },
     netLocation: function () { return Promise.resolve(null); },
     openBluetoothSettings: function () { return Promise.resolve(null); },
@@ -183,7 +240,9 @@
     // 过滤干净，故直接绕开 ipc.js 的路径处理，发送逻辑全部在原生 Files.ets。
     chooseSendFiles: function () { return callNative('tdPickSendFiles', []); },
     pathsOf: function () { return []; },
-    setNotifs: function () { return Promise.resolve(null); },
+    // #51 通知标签设置节（send/receive/hideText/batteryAlerts 等）写入 tdSetNotifs ——
+    // ArkTS 持久化('td_settings') + buildState 全节回显（与 setKvm/setClipboard 同口径）。
+    setNotifs: function (partial) { return callNative('tdSetNotifs', [JSON.stringify(partial || {})]); },
     muteNotifApp: function () { return Promise.resolve(null); },
     clearNotifHistory: function () { return Promise.resolve(null); },
     openNotifiedApp: function () { return Promise.resolve(null); },
@@ -244,11 +303,61 @@
       return function () { return Promise.resolve(null); };
     },
   });
+  // #50 诊断：window.onerror 在 ArkWeb 拿不到栈（只报 Script error.）。
+  // 轮询等 UI.tab 出现后包一层 try/catch：每个标签页 build/render 抛错时把真栈记 hilog（TABERR[页id]:）。
+  (function hookTab() {
+    if (!window.UI || typeof window.UI.tab !== 'function') { setTimeout(hookTab, 50); return; }
+    if (window.__tdTabHooked) { return; }
+    window.__tdTabHooked = true;
+    var orig = UI.tab;
+    UI.tab = function (def) {
+      var b = def && def.build;
+      if (typeof b === 'function') {
+        // 注意：必须 apply(arguments) 全参透传（build(body, page)），只传 body 会丢 page 造成假错。
+        def.build = function () {
+          var r;
+          try {
+            r = b.apply(this, arguments);
+          } catch (e) {
+            try {
+              if (window.TDHmos && typeof window.TDHmos.tdhmosDiag === 'function') {
+                window.TDHmos.tdhmosDiag('TABERR[' + (def.id || '?') + ']: ' + String((e && e.stack) || e).slice(0, 800));
+              }
+            } catch (_) {}
+            throw e;
+          }
+          if (typeof r === 'function') {
+            return function (s) {
+              try {
+                return r(s);
+              } catch (e) {
+                try {
+                  if (window.TDHmos && typeof window.TDHmos.tdhmosDiag === 'function') {
+                    window.TDHmos.tdhmosDiag('TABRENDER[' + (def.id || '?') + ']: ' + String((e && e.stack) || e).slice(0, 800));
+                  }
+                } catch (_) {}
+                throw e;
+              }
+            };
+          }
+          return r;
+        };
+      }
+      return orig.call(UI, def);
+    };
+  })();
   // 供 ArkWeb 侧通过 runJavaScript 推送 state（主控链路已接线：TwinDeskCore.buildState → 此处）。
   // 合并语义：ArkTS 只推主控链路子集（link/pairing/paired/found/discovery/device/addresses/peer），
   // 静态 STATE 里的设置字段（kvm/clipboard/app 等）原样保留；监听者收到合并结果的深拷贝。
   window.__tdPushState = function (s) {
-    if (s && typeof s === 'object') { STATE = Object.assign({}, STATE, s); }
+    if (s && typeof s === 'object') {
+      // pcScreen 需嵌套合并：ArkTS buildState 只推 {mode,targets,monitors,vdd} 子集，
+      // 顶层浅合并会把桩静态默认里 web 层要读的 extendPx/extendSize/mbps… 整对象顶掉，
+      // 致 pc-mac 标签 render 每次状态推送都抛 reading '0'（ui-share.js:220 customSize.set(p.extendPx)）。
+      var oldPC = STATE.pcScreen;
+      STATE = Object.assign({}, STATE, s);
+      if (s.pcScreen) { STATE.pcScreen = Object.assign({}, oldPC || {}, s.pcScreen); }
+    }
     var cur = clone();
     for (var i = 0; i < listeners.state.length; i++) { try { listeners.state[i](cur); } catch (e) {} }
   };
@@ -299,47 +408,18 @@
   } else { run(); }
 })();
 
-// ── 手机镜像触发入口（#22）──
-// 移植版手机 App 没有原版安卓 App 的原生 Screen 页（PhoneInfo.kt:439 showOnComputer 的宿主），
-// 桌面版前端的 Mirroring 标签页又被 s.phone.connected 隐藏（那是「电脑看见手机」的视角，手机侧恒假），
-// 故在此加自有浮动按钮：点击发 phone.mirror {open:!want}（手机→GT37，phoneview.js:69-72 绕过 adb 门控）。
-// 开/关语义与 ArkTS 推送的 phoneMirror.want 同步（TwinDeskCore.buildState → __tdPushState → onState）。
+// #52：原浮动按钮「手机镜像到电脑」已移除——其功能归位到共享屏幕页的主开关
+//（见上方 setPcScreenMode 映射：开=phone.mirror {open:true}）。页内设置经
+// tdPcScreenCfg 桥接关联编码器上限；启动时从 localStorage 恢复回显并桥给 ArkTS。
 (function () {
-  var wantOn = false;
-  var btn = null;
-  function log(msg) {
+  function boot() {
     try {
-      if (window.TDHmos && typeof window.TDHmos.tdScreenLog === 'function') {
-        window.TDHmos.tdScreenLog('[fab] ' + msg);
+      var saved = JSON.parse(localStorage.getItem('td.pcScreenCfg') || '{}');
+      STATE.pcScreen = Object.assign({}, STATE.pcScreen, saved);
+      if (window.TDHmos && typeof window.TDHmos.tdPcScreenCfg === 'function') {
+        window.TDHmos.tdPcScreenCfg(JSON.stringify(saved));
       }
     } catch (e) {}
-  }
-  function render() {
-    if (!btn) { return; }
-    btn.textContent = wantOn ? '停止手机镜像' : '手机镜像到电脑';
-    btn.style.background = wantOn ? '#b3261e' : '#1f6feb';
-  }
-  function boot() {
-    btn = document.createElement('button');
-    btn.id = 'td-phone-fab';
-    btn.style.cssText = 'position:fixed;right:20px;bottom:120px;z-index:99999;border:0;border-radius:24px;' +
-      'padding:12px 18px;font-size:14px;color:#fff;box-shadow:0 4px 12px rgba(0,0,0,.4);cursor:pointer;';
-    btn.addEventListener('click', function () {
-      var api = window.macshare;
-      if (!api || typeof api.phoneScreen !== 'function') { log('api.phoneScreen missing'); return; }
-      var open = !wantOn;
-      log('click: send phone.mirror open=' + open);
-      try { api.phoneScreen(open); } catch (e) { log('phoneScreen err=' + e); }
-    });
-    document.body.appendChild(btn);
-    render();
-    try {
-      window.macshare.onState(function (s) {
-        var pm = s && s.phoneMirror;
-        var w = !!(pm && pm.want);
-        if (w !== wantOn) { wantOn = w; render(); log('state: want=' + w); }
-      });
-    } catch (e) { log('onState err=' + e); }
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);

@@ -15,6 +15,15 @@
 (function () {
   'use strict';
 
+  // #14 断点定位：记录加载期错误（经 ArkTS diagWebState 读回，不依赖 TDHmos 通道）。
+  window.__svErr = 'none';
+  window.__svLoaded = false;
+  try {
+    window.addEventListener('error', function (ev) {
+      try { window.__svErr = (ev.message || 'err') + '@' + (ev.lineno || '?'); } catch (_) {}
+    });
+  } catch (_) {}
+
   var T = window.MacShareProtocol.T;
   var host = null;          // 收屏覆盖层根节点（惰性创建）
   var video = null;
@@ -228,6 +237,12 @@
     closeBtn.onclick = function () { hide(); sendRtc({ t: T.SCREEN_CTL, share: false }); };
     host.appendChild(closeBtn);
 
+    // 原版 monitor.js:155 的兜底：视频真正开始播放即清除覆盖层。
+    // 移植版此前缺这一行——connectionState=connected 时 video.readyState 常仍 <2，
+    // 且之后状态不再变化，「正在连接 {name}…」会常驻窗口正中。
+    // 出处（MLA）：InukaAsith. "windows/monitor.js". TwinDesk 源码仓库, github.com/InukaAsith/TwinDesk.
+    video.addEventListener('playing', function () { setOverlay(''); log('video playing: overlay cleared'); });
+
     btns['b-extend'].onclick = function () { sendRtc({ t: T.SCREEN_CTL, mode: 'extend' }); };
     btns['b-mirror'].onclick = function () { sendRtc({ t: T.SCREEN_CTL, mode: 'mirror' }); };
     btns['b-stop'].onclick = function () { sendRtc({ t: T.SCREEN_CTL, share: false }); };
@@ -268,10 +283,142 @@
 
   function hide() {
     if (host) host.classList.remove('show');
+    inReleaseAll(); // 关闭覆盖层时释放仍按住的键/按钮，防被控端按键卡死
     closePc();
     streamName = '';
     setOverlay('');
   }
+
+  // ---- 远控输入捕获（对应上游 monitor-input.js：指针/滚轮/键盘 → in.*，坐标归一化 0–1）----
+  // 被控端（桌面版 pcscreen.js:51/63）订阅 RemoteInput.TYPES 并经 helper 注入 OS 级输入，
+  // 故鸿蒙侧只需把 in.* 经 TDHmos.tdRemoteInput 送 ArkTS 再发主链路，无需自造协议。
+  // 出处（MLA）：InukaAsith. "windows/monitor-input.js / windows/remote-input.js".
+  // TwinDesk 源码仓库, github.com/InukaAsith/TwinDesk.
+  var inHeldKeys = [];
+  var inHeldBtns = {};
+  var inPendingMove = null;
+  var inRafQueued = false;
+  var inLastPos = { x: 0.5, y: 0.5 };
+  // DOM MouseEvent/PointerEvent.button → P.BUTTON（protocol.js:471 LEFT:0 RIGHT:1 MIDDLE:2 BACK:3 FORWARD:4）
+  var IN_BUTTONS = { 0: 0, 1: 2, 2: 1, 3: 3, 4: 4 };
+
+  function inEnabled() {
+    return !!(host && host.classList.contains('show') && video && pc);
+  }
+
+  function inSend(m) {
+    try {
+      if (window.TDHmos && typeof window.TDHmos.tdRemoteInput === 'function') {
+        window.TDHmos.tdRemoteInput(JSON.stringify(m));
+      }
+    } catch (e) { /* 桥不可用时静默：观看端不应因此中断 */ }
+  }
+
+  // 视频实际绘制矩形（object-fit: contain 有黑边 letterbox），同 monitor-input.js:28-35。
+  function inDrawnRect() {
+    var r = video.getBoundingClientRect();
+    var vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh || !r.width || !r.height) return null;
+    var scale = Math.min(r.width / vw, r.height / vh);
+    var w = vw * scale, h = vh * scale;
+    return { x: r.left + (r.width - w) / 2, y: r.top + (r.height - h) / 2, w: w, h: h };
+  }
+
+  function inNorm(e, clamp) {
+    var r = inDrawnRect();
+    if (!r) return null;
+    var x = (e.clientX - r.x) / r.w;
+    var y = (e.clientY - r.y) / r.h;
+    var inside = x >= 0 && x <= 1 && y >= 0 && y <= 1;
+    if (!inside && !clamp) return null;
+    return { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+  }
+
+  function inFlushMove() {
+    inRafQueued = false;
+    if (!inPendingMove || !inEnabled()) { inPendingMove = null; return; }
+    inSend({ t: T.IN_MOVE, x: inPendingMove.x, y: inPendingMove.y });
+    inLastPos = inPendingMove;
+    inPendingMove = null;
+  }
+
+  window.addEventListener('pointermove', function (e) {
+    if (!inEnabled()) return;
+    var p = inNorm(e, Object.keys(inHeldBtns).length > 0);
+    if (!p) return;
+    inPendingMove = p;
+    if (!inRafQueued) { inRafQueued = true; requestAnimationFrame(inFlushMove); }
+  });
+
+  window.addEventListener('pointerdown', function (e) {
+    if (!inEnabled()) return;
+    var b = IN_BUTTONS[e.button];
+    var p = inNorm(e, false);
+    if (b === undefined || !p) return;
+    e.preventDefault();
+    inFlushMove();
+    inHeldBtns[b] = true;
+    inLastPos = p;
+    inSend({ t: T.IN_DOWN, x: p.x, y: p.y, b: b });
+  });
+
+  window.addEventListener('pointerup', function (e) {
+    if (!inEnabled()) return;
+    var b = IN_BUTTONS[e.button];
+    if (b === undefined || !inHeldBtns[b]) return;
+    e.preventDefault();
+    var p = inNorm(e, true) || inLastPos;
+    inFlushMove();
+    delete inHeldBtns[b];
+    inLastPos = p;
+    inSend({ t: T.IN_UP, x: p.x, y: p.y, b: b });
+  });
+
+  window.addEventListener('pointercancel', function (e) {
+    if (!inEnabled()) return;
+    var b = IN_BUTTONS[e.button];
+    if (b === undefined || !inHeldBtns[b]) return;
+    delete inHeldBtns[b];
+    inSend({ t: T.IN_UP, x: inLastPos.x, y: inLastPos.y, b: b });
+  });
+
+  window.addEventListener('wheel', function (e) {
+    if (!inEnabled() || !inNorm(e, false)) return;
+    e.preventDefault();
+    var k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? window.innerHeight : 1;
+    var dx = e.deltaX * k, dy = e.deltaY * k;
+    if (dx || dy) inSend({ t: T.IN_WHEEL, dx: dx, dy: dy });
+  }, { passive: false });
+
+  window.addEventListener('keydown', function (e) {
+    if (!inEnabled()) return;
+    e.preventDefault(); // 拦住 Ctrl+W/Tab 等，别让 ArkWeb 页面自己消费
+    if (!e.code) return;
+    if (inHeldKeys.indexOf(e.code) < 0) inHeldKeys.push(e.code);
+    inSend({ t: T.IN_KEY_DOWN, code: e.code });
+  });
+
+  window.addEventListener('keyup', function (e) {
+    if (!inEnabled()) return;
+    e.preventDefault();
+    if (!e.code) return;
+    var i = inHeldKeys.indexOf(e.code);
+    if (i >= 0) inHeldKeys.splice(i, 1);
+    inSend({ t: T.IN_KEY_UP, code: e.code });
+  });
+
+  // 失焦/关闭时释放仍按住的键与按钮（同 monitor-input.js:126-134）。
+  window.addEventListener('blur', inReleaseAll);
+  function inReleaseAll() {
+    inPendingMove = null;
+    inRafQueued = false;
+    var i;
+    for (i = 0; i < inHeldKeys.length; i++) inSend({ t: T.IN_KEY_UP, code: inHeldKeys[i] });
+    inHeldKeys = [];
+    for (var b in inHeldBtns) { inSend({ t: T.IN_UP, x: inLastPos.x, y: inLastPos.y, b: parseInt(b, 10) }); }
+    inHeldBtns = {};
+  }
+  // hide() 时释放远控残留（在 hide 内调用 inReleaseAll，见下）。
 
   // ---- stats 面板（F9 / monitor.js:159-219）----
   var statsTimer = null;
@@ -383,4 +530,5 @@
     // 是否正在显示（ArkTS 查询）。
     isVisible: function () { return !!(host && host.classList.contains('show')); },
   };
+  window.__svLoaded = true;
 })();
