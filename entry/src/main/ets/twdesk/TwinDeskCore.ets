@@ -817,6 +817,9 @@ export class TwinDeskCore {
 
   // 远控输入（screen-viewer.js 输入捕获层）：in.* 白名单校验后经主链路发往被控端。
   // 被控端桌面版 pcscreen.js 订阅 RemoteInput.TYPES 并经 helper 注入 OS 输入（上游 remote-input.js）。
+  // #53 诊断：统计各类型收发，1s 节流日志（定位「只能看不能控」断点）。
+  private inStats: Map<string, number> = new Map();
+  private inLastLogMs: number = 0;
   remoteInput(json: string): void {
     const IN_TYPES: string[] = ['in.mm', 'in.md', 'in.mu', 'in.wh', 'in.kd', 'in.ku', 'in.tc'];
     let t: string = '';
@@ -825,11 +828,33 @@ export class TwinDeskCore {
       const tv = o['t'];
       t = (typeof tv === 'string') ? (tv as string) : '';
     } catch (e) {
+      hilog.warn(0xFF00, 'twindesk', '[#53] remoteInput 解析失败: %{public}s', String(e));
       return;
     }
-    if (IN_TYPES.indexOf(t) < 0) return;
+    if (IN_TYPES.indexOf(t) < 0) {
+      hilog.debug(0xFF00, 'twindesk', '[#53] remoteInput 非白名单类型丢弃: %{public}s', t);
+      return;
+    }
     const o2 = JSON.parse(json) as Record<string, Object>;
-    this.link.sendBusiness(o2);
+    // #53 诊断（对端实锤）：in.* 的去向 = primaryLink 的配对记录。「看屏幕」与「发输入」
+    // 共用同一条主链路（screen.init 的 sendFn 与 remoteInput 都走 this.link），所以
+    // 「能看到这台电脑的画面」本身就蕴含「in.* 发往同一对端」。这里把对端 macId/名称打
+    // 出来直接验证：peer=本机(31b1c067…) → 鸿蒙端无误、断点在桌面门控；peer=别的对端 → 才是鸿蒙 bug。
+    const pe: TdPairing | null = this.link.pairedEndpoint();
+    const peerId: string = pe ? pe.macId : '(兜底链路/无配对)';
+    const peerName: string = pe ? pe.macName : '';
+    const ok: boolean = this.link.sendBusiness(o2);
+    const n: number = (this.inStats.get(t) || 0) + 1;
+    this.inStats.set(t, n);
+    const now: number = Date.now();
+    if (now - this.inLastLogMs >= 1000) {
+      this.inLastLogMs = now;
+      const parts: string[] = [];
+      this.inStats.forEach((v: number, k: string) => { parts.push(k + '=' + v); });
+      hilog.info(0xFF00, 'twindesk',
+        '[#53] in.* → peer=%{public}s(%{public}s) 统计: %{public}s lastOk=%{public}s',
+        peerId, peerName, parts.join(' '), String(ok));
+    }
   }
 
   // api.phoneScreen(open)（#22 手机镜像触发）：本机作为手机侧主动发 phone.mirror {open}，
