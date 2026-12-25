@@ -7,10 +7,10 @@
     // 包名里不含华为保留词（如 ohos / harmony）。
     "bundleName": "cn.shaliuxin.twindesk",
     "vendor": "shaliuxin",
-    // 版本跟随上游原版（桌面端安装版 package.json version 3.3.5 → 30305，
+    // 版本跟随上游原版（桌面端安装版 package.json version 3.4.1 → 30401，
     // versionCode = major×10000 + minor×100 + patch 机械映射），不另立体系。
-    "versionCode": 30305,
-    "versionName": "3.3.5",
+    "versionCode": 30401,
+    "versionName": "3.4.1",
     "icon": "$media:app_icon",
     "label": "$string:app_name",
     "minAPIVersion": 12,

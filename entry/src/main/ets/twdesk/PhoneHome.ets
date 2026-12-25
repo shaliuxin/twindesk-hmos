@@ -797,7 +797,9 @@ export struct PhoneHome {
 
   private filesReceived(): Object[] {
     const f: Record<string, Object> | null = this.filesRec();
-    return f ? this.asArray(f['received']) : [];
+    // 键名 receivedList（2026-12-25 修复）：files.received 上游语义是「接收文件夹路径」
+    // 字符串（main.js:1697 receivedDir），渲染层当路径显示；已收数组移到了 receivedList。
+    return f ? this.asArray(f['receivedList']) : [];
   }
 
   // 字节数人类可读（B/KB/MB/GB，1024 进制）。
@@ -839,7 +841,7 @@ export struct PhoneHome {
         if (this.filesActive().length > 0) {
           this.filesActiveCard();
         }
-        // 已收列表（received：{name,size,path,at,ok}，上限 50 条）。
+        // 已收列表（receivedList：{name,size,path,at,ok}，上限 50 条）。
         this.filesReceivedCard();
       }
       .width('100%')

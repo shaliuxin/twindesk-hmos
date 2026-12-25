@@ -989,12 +989,21 @@ export class TwinDeskCore {
     // 收屏节（原版 main.js:1469：stream: {...screen.state, remote, watching}；渲染层 ui-receive.js
     // 读 state/remote/watching/name/width/height）。
     out['stream'] = this.screen.view();
-    // 文件节（#37-P2）：{received:[{name,size,path,at,ok}], active:[{name,size,got}], dir, offers, chunks}
-    // 手机界面「文件」页据此渲染在收进度与已收列表；协议出处 shared/protocol.js:161-167 + android/Files.kt:263-440。
+    // 文件节（#37-P2）：{receivedList:[{name,size,path,at,ok}], active:[{name,size,got}], dir,
+    // offers, chunks, received:<文件夹路径>}。手机界面「文件」页据此渲染在收进度与已收列表；
+    // 协议出处 shared/protocol.js:161-167 + android/Files.kt:263-440。
     // #51：渲染层文件共享标签还读 s.files 的**设置键**（dropToMac/acceptFromMac/mountMac/shareOn/
     // shortcuts/edgeDrag/plain/clipReceived，ui-files.js:16/35/40/44/76/83/86/88），原 view() 只有
     // 运行时键 → 开关回显全 undefined（「打不开」同类）。此处设置键在前、运行时 view() 覆盖同名
     // （incoming/drag/smb/clip 以运行时为准），整节齐备。
+    // 键名冲突修复（2026-12-25）：上游 main.js:1697 的 files.received 是**当前生效的接收文件夹
+    // 路径字符串**（shared/received.js:24 receivedDir()），渲染层 ui-general.js:241-243（通用→启动
+    // 「接收的文件」行）与 ui-hub.js:33,48 直接当路径显示；此前 view() 把已收文件数组放在同名键，
+    // String(数组) → 该行显示「[object Object]」。数组改名 receivedList（PhoneHome.ets 改读），
+    // received 在此按 receivedDir 语义注入：用户选的 receivedFolder 是非空绝对路径且目录现存
+    // → 用之；否则兜底 rootDir（= 上游 app.getPath('downloads') 的鸿蒙对应物，沙箱
+    // Download/TwinDesk）。「更改…」按钮（chooseReceivedFolder）目前是桩（macshare-stub.js:168），
+    // receivedFolder 实际恒空 → 显示 rootDir，与上游「未另选文件夹时显示下载目录」一致。
     const filesView: Record<string, Object> = this.files.view();
     const filesMerged: Record<string, Object> = JSON.parse('{}') as Record<string, Object>;
     for (const fk of Object.keys(this.webFiles)) {
@@ -1003,6 +1012,10 @@ export class TwinDeskCore {
     for (const vk of Object.keys(filesView)) {
       filesMerged[vk] = filesView[vk];
     }
+    const chosenFolder: string = typeof this.webFiles['receivedFolder'] === 'string'
+      ? (this.webFiles['receivedFolder'] as string) : '';
+    filesMerged['received'] = (chosenFolder && chosenFolder.startsWith('/') && this.files.isDirPath(chosenFolder))
+      ? chosenFolder : this.files.receivedRootDir();
     out['files'] = filesMerged;
     const discRec: Record<string, Object> = {
       'on': this.discoveryIsOn(),

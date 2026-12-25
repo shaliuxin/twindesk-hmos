@@ -1,11 +1,11 @@
 # TwinDesk 鸿蒙移植版
 
-TwinDesk 桌面版 **3.3.4** 的 HarmonyOS NEXT 移植。上游为 TwinDesk Windows 桌面安装版（Electron），本仓库是其鸿蒙客户端（ArkTS 宿主 + rawfile 原版 web 前端）及配套的 Windows 桌面端补丁。
+TwinDesk 桌面版 **3.4.1** 的 HarmonyOS NEXT 移植。上游为 TwinDesk Windows 桌面安装版（Electron），本仓库是其鸿蒙客户端（ArkTS 宿主 + rawfile 原版 web 前端）及配套的 Windows 桌面端补丁。
 
 | 项 | 值 |
 |---|---|
 | bundleName | `cn.shaliuxin.twindesk`（项目专属，不复用其他项目包名） |
-| versionName / versionCode | `3.3.4` / `30304`（跟随上游，机械映射 major×10000+minor×100+patch） |
+| versionName / versionCode | `3.4.1` / `30401`（跟随上游，机械映射 major×10000+minor×100+patch） |
 | 应用显示名 | TwinDesk（与上游一致，不加后缀） |
 | 测试真机 | HPR-W72（HarmonyOS NEXT，deviceType=2in1，屏幕 2472×1608） |
 | 构建环境 | DevEco Studio 5.0.0(12) SDK + hvigorw + hap-sign-tool |
@@ -17,7 +17,7 @@ TwinDesk 桌面版 **3.3.4** 的 HarmonyOS NEXT 移植。上游为 TwinDesk Wind
 ├── scripts/ohos/build-hap.sh # 打包脚本（自动处理签名占位符还原，见下）
 ├── signing/                  # 本地签名材料（gitignore，绝不入库）
 ├── hap/                      # 交付 HAP（真机验证过的签名版 + 未签名版）
-├── windows-patches/           # Windows 桌面端 3.3.4 补丁（自动提权安装包 + 源码 + 原版备份）
+├── windows-patches/           # Windows 桌面端 3.4.1 补丁（自动提权安装包 + 源码 + 原版备份）
 └── docs/                     # 根因分析 / 打包步骤 / 回滚步骤文档
 ```
 

@@ -156,7 +156,7 @@ export class PhoneShare {
       'charging': charging,
       'colors': [] as Object[],
       'display': { 'w': dw, 'h': dh, 'rot': 0, 'dpi': dpi } as Record<string, number>,
-      'app': '3.3.5-hmos', // 与 AppScope versionName 同步（移植版版本体系跟随上游）
+      'app': '3.4.1-hmos', // 与 AppScope versionName 同步（移植版版本体系跟随上游）
       'caps': ['mirror.native'] as string[],
     };
     const ok: boolean = send(msg);

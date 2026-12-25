@@ -1,6 +1,6 @@
 {
   "name": "libtdmirror.so",
-  "version": "3.3.5",
+  "version": "3.4.1",
   "description": "TwinDesk 手机镜像视频管线 NAPI 模块（OH_AVScreenCapture ENCODED_STREAM → scrcpy 包 → base64 队列）",
   "main": "Index.d.ts",
   "types": "Index.d.ts"

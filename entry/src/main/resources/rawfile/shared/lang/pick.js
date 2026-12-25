@@ -20,10 +20,16 @@
       else if (/^de(-|$)/.test(sys)) language = 'de';
       else if (/^es(-|$)/.test(sys)) language = 'es';
       else if (/^(?:he|iw)(-|$)/.test(sys)) language = 'he';
+      else if (/^pl(-|$)/.test(sys)) language = 'pl';
+      // 旁遮普语目录是果鲁穆奇文字：仅 pa-Guru 或巴基斯坦以外无文字区的 pa 自动选中（与 resolveLanguage 同规则）
+      else if (/^pa(?:-guru(?:-|$)|-(?![a-z]{4}(?:-|$))(?!pk(?:-|$))[a-z0-9]+(?:-|$)|$)/.test(sys)) language = 'pa';
+      else if (/^it(-|$)/.test(sys)) language = 'it';
+      else if (/^uk(-|$)/.test(sys)) language = 'uk';
+      else if (/^si(-|$)/.test(sys)) language = 'si';
       else if (/^pt(-|$)/.test(sys)) language = 'pt-BR';
     } catch (_) {}
   }
-  if (['zh-CN', 'zh-TW', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he'].indexOf(language) < 0) return;
+  if (['zh-CN', 'zh-TW', 'ru', 'tr', 'pt-BR', 'de', 'es', 'he', 'pl', 'pa', 'it', 'uk', 'si'].indexOf(language) < 0) return;
   var src = document.currentScript.src.replace(/pick\.js([?#].*)?$/, language + '.js');
   document.write('<script src="' + src + '"></' + 'script>');
 })();

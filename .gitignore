@@ -19,3 +19,10 @@ scripts/signing/
 /td_*.log
 /shot*.jpeg
 /pc_ui_target.png
+
+# ---- WorkBuddy 工作区临时数据（不入库）----
+.workbuddy/
+
+# ---- 根目录遗留 HAP（交付件统一入 hap/ 跟踪）----
+/TwinDesk-*-unsigned.hap
+/TwinDesk-*-signed.hap

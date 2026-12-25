@@ -23,12 +23,14 @@ p3_pairs = [
      "state: (ready || br.nativeMirror) ? devName : t('Needs wireless debugging (Connection)'), run: () => (ready || br.nativeMirror) && api.phoneScreen(true)"),
 ]
 
-# --- Patch 4: windows/phoneview.js openScreen zombie check (2026-12-14)
+# --- Patch 4: windows/phoneview.js openScreen zombie check (2026-12-14; re-extracted for 3.4.1)
 # Extract byte-exact blocks from the workspace original / patched files.
-po = (WS / "phoneview.js.orig-3.3.4").read_text(encoding="utf-8")
-pp = (WS / "phoneview.js.patched").read_text(encoding="utf-8")
+# 3.4.1: upstream refactored openScreen's first return to this._showWin(open.win);
+# the zombie bug itself is NOT fixed upstream, so this patch still applies.
+po = (WS / "phoneview.js.orig-3.4.1").read_text(encoding="utf-8")
+pp = (WS / "phoneview.js.patched-3.4.1").read_text(encoding="utf-8")
 key = "  openScreen() {"
-tail = "if (open) return open.win.show(), open.win.focus();"
+tail = "if (open) return this._showWin(open.win);"
 
 
 def block(src):
@@ -47,7 +49,7 @@ B = lambda s: base64.b64encode(s.encode("utf-8")).decode("ascii")
 pairs3 = [(B(f), B(t)) for f, t in p3_pairs]
 
 TEMPLATE = '''# -*- coding: utf-8 -*-
-"""TwinDeskPatchSetup - applies all TwinDesk 3.3.4 local patches in one shot.
+"""TwinDeskPatchSetup - applies all TwinDesk 3.4.1 local patches in one shot.
 
 Patches (all idempotent, marker-checked, original backed up once):
   1. windows/ui-phone.js          - "Show Phone Screen" button works via native mirror
@@ -109,7 +111,7 @@ def apply_all():
     results = []
     changed = 0
     if not os.path.isdir(APP):
-        results.append(("ERROR", APP, "install dir not found - is TwinDesk 3.3.4 installed here?"))
+        results.append(("ERROR", APP, "install dir not found - is TwinDesk 3.4.1 installed here?"))
         return results, changed
     for rel, marker, pairs in PATCHES:
         path = os.path.join(APP, rel)

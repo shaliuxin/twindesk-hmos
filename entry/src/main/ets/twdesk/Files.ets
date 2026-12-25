@@ -900,6 +900,27 @@ export class TdFiles {
     return '';
   }
 
+  // 落盘根目录（= 上游 app.getPath('downloads') 在本机的对应物：沙箱 Download/TwinDesk）。
+  // TwinDeskCore.buildState 据此注入 files.received（上游 receivedDir 的兜底分支）。
+  receivedRootDir(): string {
+    return this.rootDir;
+  }
+
+  // 路径是否为现存目录（上游 received.js:29-31 `fs.statSync(f).isDirectory()` 的 ArkTS 对应；
+  // 沿用本文件 listFileSync 判目录惯例，不依赖 Stat.isDirectory）。供 buildState 判断
+  // 用户所选 receivedFolder 是否仍有效。
+  isDirPath(p: string): boolean {
+    if (!p) {
+      return false;
+    }
+    try {
+      fileIo.listFileSync(p);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   // ===== 状态快照（buildState 的 files 节，手机界面「文件」页读）=====
 
   view(): Record<string, Object> {
@@ -934,7 +955,13 @@ export class TdFiles {
       } as Record<string, Object>);
     }
     return {
-      'received': recs,
+      // 键名冲突修复（2026-12-25）：已收文件数组改名 receivedList。上游 main.js:1697 的
+      // files.received 是「当前生效的接收文件夹路径」字符串（receivedDir()），渲染层
+      // ui-general.js:241-243 / ui-hub.js:33,48 直接把它当路径显示；此前这里放数组，
+      // String(数组) → 「[object Object]」顶掉了路径。数组本身只被 PhoneHome.ets 手机
+      // 界面「文件」页消费，改读 receivedList；received 路径由 TwinDeskCore.buildState
+      // 合并后按 receivedDir 语义注入（用户选的 receivedFolder 存在则用之，否则 rootDir）。
+      'receivedList': recs,
       'active': activeRecs,
       'sent': sentRecs,
       'dir': this.rootDir,
