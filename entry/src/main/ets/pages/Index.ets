@@ -234,13 +234,13 @@ struct Index {
       const dp: picker.DocumentViewPicker = new picker.DocumentViewPicker(getContext(this));
       const opt: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
       opt.newFileNames = [baseName];
-      dp.save(opt).then((uris: string[]) => {
+      dp.save(opt).then(async (uris: string[]): Promise<void> => {
         if (!uris || uris.length === 0) {
           hilog.info(DOMAIN, 'twindesk', '[files] export: user cancelled save');
           return;
         }
         try {
-          this.copyFileToUri(srcPath, uris[0]);
+          await this.copyFileToUri(srcPath, uris[0]);
           hilog.info(DOMAIN, 'twindesk', `[files] export ok: ${baseName} -> ${uris[0]}`);
           promptAction.showToast({ message: '已导出到所选位置' });
         } catch (e) {
@@ -256,34 +256,36 @@ struct Index {
     }
   }
 
-  // 沙箱文件 → picker URI 的字节复制（256KB 块，定位读 + slice 写，同 Files.stageCopy 成熟写法）。
-  // 源只读；目标 READ_WRITE|TRUNC（save 已预创建空文件，TRUNC 兜底清残留）。
-  private copyFileToUri(srcPath: string, dstUri: string): void {
-    const src: fileIo.File = fileIo.openSync(srcPath, fileIo.OpenMode.READ_ONLY);
-    // CREATE 兜底：autoCreateEmptyFile 预创建是 API 23 行为，兼容 SDK 12 上 save 返回的 URI
-    // 可能尚未落盘，带 CREATE 两种情况都能打开；TRUNC 清残留。
-    const dst: fileIo.File = fileIo.openSync(dstUri,
-      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+  // 沙箱文件 → picker URI，异步分块读写，复用 256KB 缓冲区。
+  private async copyFileToUri(srcPath: string, dstUri: string): Promise<void> {
+    const src: fileIo.File = await fileIo.open(srcPath, fileIo.OpenMode.READ_ONLY);
     try {
-      const st: fileIo.Stat = fileIo.statSync(src.fd);
-      const CHUNK: number = 256 * 1024;
-      const buf: ArrayBuffer = new ArrayBuffer(CHUNK);
-      let pos: number = 0;
-      while (pos < st.size) {
-        const len: number = Math.min(CHUNK, st.size - pos);
-        const n: number = fileIo.readSync(src.fd, buf, { offset: pos, length: len });
-        if (n <= 0) {
-          break;
+      // 兼容 save 返回的 URI 尚未落盘的情况，TRUNC 清残留。
+      const dst: fileIo.File = await fileIo.open(dstUri,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      try {
+        const st: fileIo.Stat = await fileIo.stat(src.fd);
+        const CHUNK: number = 256 * 1024;
+        const buf: ArrayBuffer = new ArrayBuffer(CHUNK);
+        let pos: number = 0;
+        while (pos < st.size) {
+          const len: number = Math.min(CHUNK, st.size - pos);
+          const n: number = await fileIo.read(src.fd, buf, { offset: pos, length: len });
+          if (n <= 0) {
+            throw new Error(`short copy: ${pos}/${st.size}`);
+          }
+          const written: number = await fileIo.write(dst.fd, buf, { length: n });
+          if (written <= 0) {
+            throw new Error(`short write: ${pos}/${st.size}`);
+          }
+          // 短写时从实际写入位置继续读取。
+          pos += written;
         }
-        fileIo.writeSync(dst.fd, buf.slice(0, n));
-        pos += n;
-      }
-      if (pos !== st.size) {
-        throw new Error(`short copy: ${pos}/${st.size}`);
+      } finally {
+        await fileIo.close(dst.fd);
       }
     } finally {
-      fileIo.closeSync(src.fd);
-      fileIo.closeSync(dst.fd);
+      await fileIo.close(src.fd);
     }
   }
 
